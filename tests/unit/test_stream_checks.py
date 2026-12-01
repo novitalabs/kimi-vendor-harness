@@ -39,7 +39,7 @@ def tool_frames(index=0, name="lookup_route", call_id="opaque-a"):
     return [tool_frame(index, name, call_id), args_frame(index, '{"route":'), args_frame(index, '"T3"}')]
 
 
-def check(step, frames, *, done=True):
+def verdict(step, frames, *, done=True):
     request = {**read_request(step, workspace_root()), "stream": True}
     expect = {**step["expect"]}
     if request.get("tool_choice") == "required":
@@ -48,7 +48,12 @@ def check(step, frames, *, done=True):
                                            "created": 0, **chunk}) + "\n\n" for chunk in frames)
     reply = parse_reply(200, raw + ("data: [DONE]\n\n" if done else ""), stream=True)
     problems = assert_reply(reply, expect, [], request=request)
-    return _outcome(reply, expect, problems)[0], {problem["code"] for problem in problems}
+    return _outcome(reply, expect, problems)[0], problems
+
+
+def check(step, frames, *, done=True):
+    status, problems = verdict(step, frames, done=done)
+    return status, {problem["code"] for problem in problems}
 
 
 @pytest.mark.parametrize(("delta", "code"), [
@@ -228,23 +233,90 @@ def test_malformed_finish_is_not_evidence_of_finalized_arguments(steps):
     assert check(step, frames, done=False) == ("failed", {"response_incomplete", "response_invalid"})
 
 
+def selected_score_frames(step_index):
+    start, text, finish = text_frames()
+    if step_index == 0:
+        increments = [text, frame({"content": " sample"})]
+    elif step_index == 1:
+        increments = [frame({"reasoning_content": "compare"}), text]
+    else:
+        increments, finish = tool_frames(), frame({}, "tool_calls")
+    increments[0]["choices"][0]["internal_content"] = (
+        [{"token_ids": [11, 53], "logprobs": [-9999, -9999.0]}] if step_index == 1 else
+        [{"token_ids": [11], "logprobs": [-9999]}, {"token_ids": [53], "logprobs": [-9999.0]}]
+    )
+    increments[1]["choices"][0]["internal_content"] = [
+        {"token_ids": [75, 80, 82, 85], "logprobs": [-9999.0, 0.0, -9999.0, -12345.25]},
+    ]
+    for chunk in increments[2:]:
+        chunk["choices"][0]["internal_content"] = [{"token_ids": [96], "logprobs": [-0.25]}]
+    return [start, *increments, finish]
+
+
 @pytest.mark.parametrize("step_index", [0, 1, 2], ids=["text", "reasoning", "tool"])
 def test_internal_content_is_required_on_each_substantive_delta(steps, step_index):
-    start, text, finish = text_frames()
-    entries = [{"token_ids": [11, 53], "logprobs": [-1, -0.5]}, {"token_ids": [75], "logprobs": [-0.25]}]
-    increments = [text] if step_index == 0 else [frame({"reasoning_content": "compare"}), text] if step_index == 1 else tool_frames()
-    if step_index == 2:
-        finish = frame({}, "tool_calls")
-    for chunk in increments:
-        chunk["choices"][0]["internal_content"] = entries
     step = steps["streaming.internal_content"][step_index]
-    frames = [start, *increments, finish]
+    frames = selected_score_frames(step_index)
     assert check(step, frames) == ("passed", set())
-    for chunk in increments:
+    for chunk in frames[1:-1]:
         choice = chunk["choices"][0]
-        del choice["internal_content"]
+        entries = choice.pop("internal_content")
         assert check(step, frames) == ("failed", {"stream_internal_content_invalid"})
         choice["internal_content"] = entries
+
+
+@pytest.mark.parametrize(("step_index", "chunk", "entry", "offset", "score", "code"), [
+    (0, 1, 0, 0, 0.0, "stream_internal_pending_logprob_invalid"),
+    (0, 1, 1, 0, -0.625, "stream_internal_pending_logprob_invalid"),
+    (1, 1, 0, 1, -9998.99995, "stream_internal_pending_logprob_invalid"),
+    (2, 2, 0, 0, 0.0, "stream_internal_pending_logprob_invalid"),
+    (1, 2, 0, 1, 0.25, "stream_internal_logprobs_invalid"),
+], ids=["first-zero", "second-entry-negative", "second-slot-near-sentinel", "later-frame-zero", "positive-sampled-score"])
+def test_internal_selected_scores_validate_order_and_exact_paths(steps, step_index, chunk, entry, offset, score, code):
+    frames = selected_score_frames(step_index)
+    entries = frames[chunk]["choices"][0]["internal_content"]
+    entries[entry]["logprobs"][offset] = score
+    status, problems = verdict(steps["streaming.internal_content"][step_index], frames)
+    assert status == "failed"
+    problem, = problems
+    assert problem["code"] == code
+    assert problem["path"] == ["response", "chunks", chunk, "choices", 0, "internal_content", entry, "logprobs", offset]
+    assert problem["actual"] == score
+    if code == "stream_internal_pending_logprob_invalid":
+        assert problem["expected"] == -9999.0
+
+
+@pytest.mark.parametrize("score", [float("nan"), float("inf"), float("-inf")], ids=["nan", "positive-infinity", "negative-infinity"])
+def test_internal_selected_nonfinite_score_is_not_accepted_on_the_wire(steps, score):
+    frames = selected_score_frames(0)
+    frames[2]["choices"][0]["internal_content"][0]["logprobs"][1] = score
+    assert check(steps["streaming.internal_content"][0], frames) == ("failed", {"response_invalid"})
+
+
+@pytest.mark.parametrize("finish", [False, True], ids=["no-finish", "finish-no-done"])
+def test_internal_pending_prefix_checks_only_observed_slots_at_eof(steps, finish):
+    start, emitted, _, terminal = selected_score_frames(0)
+    frames = [start, emitted, terminal] if finish else [start, emitted]
+    step = steps["streaming.internal_content"][0]
+    assert check(step, frames, done=False) == ("inconclusive", {"response_incomplete"})
+    emitted["choices"][0]["internal_content"][1]["logprobs"][0] = -1.5
+    assert check(step, frames, done=False) == ("failed", {"response_incomplete", "stream_internal_pending_logprob_invalid"})
+
+
+def test_internal_pending_prefix_short_complete_stream_is_not_a_pass(steps):
+    start, emitted, _, terminal = selected_score_frames(0)
+    status, problems = verdict(steps["streaming.internal_content"][0], [start, emitted, terminal])
+    assert status == "failed"
+    problem, = problems
+    assert (problem["code"], problem["expected"], problem["actual"]) == ("stream_internal_pending_prefix_short", 3, 2)
+
+
+def test_internal_pending_prefix_does_not_shift_when_an_entry_is_malformed(steps):
+    frames = selected_score_frames(0)
+    entries = frames[1]["choices"][0]["internal_content"]
+    del entries[0]["logprobs"]
+    # Later valid scores cannot be relabeled as pending after a malformed entry.
+    assert check(steps["streaming.internal_content"][0], frames) == ("failed", {"stream_internal_logprobs_invalid"})
 
 
 @pytest.mark.parametrize(("entry", "code"), [
@@ -270,7 +342,7 @@ def test_internal_content_rejects_delta_placement_and_no_witness(steps):
     text["choices"][0]["delta"]["internal_content"] = [{"token_ids": [11], "logprobs": [-1]}]
     step = steps["streaming.internal_content"][0]
     assert check(step, [start, text, finish]) == ("failed", {"stream_internal_content_invalid", "stream_internal_content_position"})
-    start["choices"][0]["internal_content"] = [{"token_ids": [11], "logprobs": [-1]}]
+    start["choices"][0]["internal_content"] = [{"token_ids": [11], "logprobs": [-9999.0]}]
     assert check(step, [start, finish]) == ("inconclusive", {"stream_scenario_unobserved"})
     assert check(steps["streaming.internal_content"][2], [start, finish]) == ("failed", {"tool_call_missing", "stream_scenario_unobserved"})
 
@@ -330,6 +402,8 @@ def test_public_logprobs_require_twenty_and_per_frame_structure(steps, fault, co
 def test_public_logprobs_negative_control_and_missing_text(steps):
     requested, plain = steps["streaming.logprobs"]
     frames, _ = logprob_frames()
+    frames[1]["choices"][0]["internal_content"] = [{"token_ids": [11], "logprobs": [0.0]}]
+    assert check(requested, frames) == ("passed", set())  # Public scores use a different oracle.
     assert check(requested, [frames[0], frames[-1]]) == ("inconclusive", {"stream_scenario_unobserved"})
     assert check(plain, text_frames()) == ("passed", set())
     assert check(plain, frames) == ("failed", {"stream_logprobs_unexpected"})

@@ -24,12 +24,13 @@ needed.
 
 `streaming.channel_exclusivity` checks each non-terminal delta for at most one
 of `content`, `reasoning_content`, and `tool_calls`. A key counts even when its
-value is empty or null. The probe requires an actual tool call and is marked
-`opt_in`: execution needs `--allow-opt-in` in addition to the usual approval
-and budget checks. This is independent of `streaming.no_content_after_tools`,
-which checks the order of standalone content frames. An empty `content` key
-on a tool frame is a channel-exclusivity failure, not an ordering failure;
-a standalone `content` frame after tool output is an ordering failure even
+value is empty or null. That stricter key-presence check is why the probe is
+`opt_in`, not the fact that it requires a tool call. Execution needs
+`--allow-opt-in` in addition to the usual approval and budget checks. This is
+independent of `streaming.no_content_after_tools`, which checks the order of
+standalone content frames. An empty `content` key on a tool frame is a
+channel-exclusivity failure, not an ordering failure; a standalone
+`content` frame after tool output is an ordering failure even
 when it carries only one key.
 
 `conversation_state.stream_tool_ids` asks for two lookups in one request.
@@ -42,13 +43,20 @@ The harness still requests a usage summary by default. An explicit
 `include_usage: false`. Cases that check usage placement read the finish
 and summary separately, before either can hide a missing or malformed field.
 
-A successful internal-content check proves wire shape and positional alignment
-of the two arrays, not checkpoint token identity, the generation prefix, or
-selected-logprob values. The top-alternative check uses a text-only request.
-Selected and candidate token strings must be UTF-8 encodable even when their
-`bytes` field is null. Tool incrementality is measured in distinct SSE frames
-with argument payload, not HTTP writes or latency. JSON whitespace outside
-strings counts toward neither the payload length nor the frame count;
+`streaming.internal_content` checks that token IDs and selected logprobs are
+aligned on the choice. In the selected Kimi streams, the first three slots
+in stream order across entries and frames must carry the missing-score sentinel
+`-9999.0` in both thinking modes. A complete response with the expected delta
+channels but fewer than three aligned slots fails. Later scores must be finite
+and non-positive; both zero and the sentinel are allowed there. This does not
+verify checkpoint token identities or determine which later positions are missing.
+
+The separate `streaming.logprobs` check uses the public `choices[].logprobs`
+field on a text-only request. Its selected and candidate token strings must be
+UTF-8 encodable even when their `bytes` field is null. Tool incrementality is
+measured in distinct SSE frames with argument payload, not HTTP writes or
+latency. JSON whitespace outside strings counts toward neither the payload
+length nor the frame count;
 whitespace inside strings counts as payload. Too-short arguments or missing
 separate tool-call starts in the between-calls probe are inconclusive, not
 passes. At a clean EOF, a normal `tool_calls` finish closes

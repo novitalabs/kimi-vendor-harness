@@ -295,6 +295,8 @@ def _tool_choice_finished(reply: Reply) -> bool:
         } for error in reply.errors
     ):
         return False
+    # When the SSE parse reaches its end, a valid tool finish either has DONE
+    # or reports stream_done_missing at clean EOF. Keep that check explicit.
     return not reply.incomplete or (
         not reply.done and any(error.code == "stream_done_missing" for error in reply.errors)
     )

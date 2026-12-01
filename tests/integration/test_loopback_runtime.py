@@ -323,6 +323,7 @@ def test_tool_history_gate_requires_cluster_evidence(endpoint, tmp_path, capsys,
     ("late_text", 1, "failed", "stream_content_after_tools"),
     ("one_tool", 2, "inconclusive", "stream_scenario_unobserved"),
     ("mixed_keys", 1, "failed", "stream_channel_keys_overlap"),
+    ("pending_zero", 1, "passed", None),
 ])
 def test_stream_diagnostic_exit_does_not_change_p0_gate(endpoint, tmp_path, capsys, fault, exit_status, row_status, code):
     def responder(handler, req, _n):
@@ -350,8 +351,13 @@ def test_stream_diagnostic_exit_does_not_change_p0_gate(endpoint, tmp_path, caps
                     second["choices"][0]["delta"]["content"] = ""
                 chunks.extend([second, fragment])
         if internal:
-            for chunk in chunks[1:]:
-                chunk["choices"][0]["internal_content"] = [{"token_ids": [33], "logprobs": [-0.25]}]
+            chunks[0]["choices"][0]["internal_content"] = [
+                {"token_ids": [33], "logprobs": [-9999.0]}, {"token_ids": [71], "logprobs": [-9999.0]},
+            ]
+            pending_score = 0.0 if fault == "pending_zero" and req.get("reasoning_effort") == "max" else -9999.0
+            chunks[1]["choices"][0]["internal_content"] = [{"token_ids": [42, 47], "logprobs": [pending_score, 0.0]}]
+            for chunk in chunks[2:]:
+                chunk["choices"][0]["internal_content"] = [{"token_ids": [81, 93], "logprobs": [-0.25, -9999.0]}]
         send(handler, raw=sse([*chunks, finish]), stream=True)
 
     with endpoint(responder) as (access, requests):
@@ -376,9 +382,20 @@ def test_stream_diagnostic_exit_does_not_change_p0_gate(endpoint, tmp_path, caps
         assert report["plan_sha256"] == plan["plan_sha256"]
         assert len(requests) == report["actual_requests"] == report["planned_requests"] == 4
         assert report["status"] == {0: "passed", 1: "failed", 2: "incomplete"}[exit_status]
-        assert report["gate_summary"]["status"] == "passed"
-        assert report["gate_summary"]["required_cases"] == 1
-        assert [row["status"] for row in report["results"]] == ["passed", "passed", "passed", row_status]
+        gate = report["gate_summary"]
+        assert gate["required_cases"] == 1
+        rows = [row["status"] for row in report["results"]]
+        if fault == "pending_zero":
+            assert gate["status"] == "failed" and gate["failures"] == ["streaming.internal_content"]
+            assert rows == ["passed", "failed", "passed", "passed"]
+            problem, = report["results"][1]["problems"]
+            assert problem["code"] == "stream_internal_pending_logprob_invalid"
+            assert (problem["expected"], problem["actual"]) == (-9999.0, 0.0)
+            assert problem["path"] == ["response", "chunks", 1, "choices", 0, "internal_content", 0, "logprobs", 0]
+            assert not evidence(report, 1)["response"]["errors"]
+        else:
+            assert gate["status"] == "passed"
+            assert rows == ["passed", "passed", "passed", row_status]
         last = report["results"][-1]
         assert last["id"] == diagnostic and last["role"] == "diagnostic"
         assert {problem["code"] for problem in last["problems"]} == ({code} if code else set())

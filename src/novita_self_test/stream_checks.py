@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 
 from .contracts import issue
 
 CHANNELS = ("content", "reasoning_content", "tool_calls")
+# Pending positions in the selected Kimi internal-content regression only.
+PENDING_SCORE_SLOTS = 3
+MISSING_SELECTED_LOGPROB = -9999.0
 
 
 def _choices(chunks):
@@ -20,8 +24,14 @@ def _choices(chunks):
                     yield choice, ["response", "chunks", frame, "choices", index]
 
 
+def _finite_score(value: object) -> bool:
+    return type(value) is int or (type(value) is float and math.isfinite(value))
+
+
 def _internal_content(choices, channels, complete, add):
     observed = set()
+    pending_slots = 0
+    prefix_aligned = True
     for choice, path in choices:
         delta = choice["delta"]
         increments = {key for key in CHANNELS if delta.get(key)}
@@ -35,6 +45,7 @@ def _internal_content(choices, channels, complete, add):
         path = [*path, "internal_content"]
         if not isinstance(entries, list) or (increments and not entries):
             add("stream_internal_content_invalid", "substantive deltas need a nonempty choice-level internal_content array", path=path)
+            prefix_aligned = False
             continue
         for index, entry in enumerate(entries):
             token_ids = entry.get("token_ids") if isinstance(entry, dict) else None
@@ -42,14 +53,32 @@ def _internal_content(choices, channels, complete, add):
                     or any(type(token) is not int or token < 0 for token in token_ids)):
                 add("stream_internal_token_ids_invalid", "use token_ids, a nonempty array of nonnegative integers, not token_id",
                     path=[*path, index, "token_ids"])
+                prefix_aligned = False
                 continue
             logprobs = entry.get("logprobs")
             if (not isinstance(logprobs, list) or len(logprobs) != len(token_ids)
-                    or any(type(value) not in (int, float) for value in logprobs)):
-                add("stream_internal_logprobs_invalid", "selected logprobs must be numeric and match token_ids in length",
+                    or any(not _finite_score(value) for value in logprobs)):
+                add("stream_internal_logprobs_invalid", "selected logprobs must be finite numbers and match token_ids in length",
                     path=[*path, index, "logprobs"])
-    if complete and (missing := set(channels) - observed):
-        add("stream_scenario_unobserved", "requested delta channels did not occur", actual=sorted(missing))
+                prefix_aligned = False
+                continue
+            # Only aligned entries contribute to the ordered prefix. After a
+            # malformed entry, later scores cannot establish prefix positions.
+            for offset, value in enumerate(logprobs):
+                if prefix_aligned and pending_slots < PENDING_SCORE_SLOTS:
+                    pending_slots += 1
+                    if value != MISSING_SELECTED_LOGPROB:
+                        add("stream_internal_pending_logprob_invalid", "pending token requires the missing selected logprob sentinel",
+                            expected=MISSING_SELECTED_LOGPROB, actual=value, path=[*path, index, "logprobs", offset])
+                elif value > 0:
+                    add("stream_internal_logprobs_invalid", "selected logprob must be non-positive",
+                        actual=value, path=[*path, index, "logprobs", offset])
+    if complete:
+        if missing := set(channels) - observed:
+            add("stream_scenario_unobserved", "requested delta channels did not occur", actual=sorted(missing))
+        elif prefix_aligned and pending_slots < PENDING_SCORE_SLOTS:
+            add("stream_internal_pending_prefix_short", "finished stream did not deliver the pending score prefix",
+                expected=PENDING_SCORE_SLOTS, actual=pending_slots)
 
 
 def _logprob_entry(entry, path, add):
@@ -294,7 +323,7 @@ def check_stream(chunks, calls, request, checks, *, complete, done, tool_choice_
                 add("stream_channel_keys_overlap", "non-terminal delta has multiple channel keys",
                     actual=present, path=[*path, "delta"])
     if channels := checks.get("internal_content"):
-        _internal_content(choices, channels, complete, add)
+        _internal_content(choices, channels, complete and done, add)
     if checks.get("logprobs"):
         _logprobs(chunks, choices, request, complete, add)
     if any(key in checks for key in ("no_content_after_tools", "tool_argument_streaming", "tool_history")):
