@@ -15,11 +15,22 @@ contract. Different choices must not be merged into choice zero.
 
 `kimi-harness plan --select tag:stream-p0 --format catalog` lists the selected
 wire checks for token metadata, usage positions, and tool IDs with history.
-Use `tag:stream-p1` for opening-frame keys, requested token alternatives,
-incremental arguments, or content after tool calls; use `tag:stream-p2` for
-unrequested usage summaries. These tags cover only the focused cases, not
-all checks of that priority. P1 and P2 diagnostics are separate from the
-required case summary. No priority flag or extra runner is needed.
+Use `tag:stream-p1` for opening-frame keys, channel exclusivity, requested
+token alternatives, incremental arguments, or content after tool calls; use
+`tag:stream-p2` for unrequested usage summaries. These tags cover only the
+focused cases, not all checks of that priority. P1 and P2 diagnostics are
+separate from the required case summary. No priority flag or extra runner is
+needed.
+
+`streaming.channel_exclusivity` checks each non-terminal delta for at most one
+of `content`, `reasoning_content`, and `tool_calls`. A key counts even when its
+value is empty or null. The probe requires an actual tool call and is marked
+`opt_in`: execution needs `--allow-opt-in` in addition to the usual approval
+and budget checks. This is independent of `streaming.no_content_after_tools`,
+which checks the order of standalone content frames. An empty `content` key
+on a tool frame is a channel-exclusivity failure, not an ordering failure;
+a standalone `content` frame after tool output is an ordering failure even
+when it carries only one key.
 
 The harness still requests a usage summary by default. An explicit
 `stream_options` object is sent as authored, including an empty object or

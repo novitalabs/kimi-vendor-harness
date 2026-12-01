@@ -77,11 +77,50 @@ def test_independent_content_after_tools_fails(steps, where, content):
     assert check(steps["streaming.no_content_after_tools"][0], frames) == ("failed", {"stream_content_after_tools"})
 
 
-def test_two_tools_allow_prior_content_and_empty_content_with_a_tool(steps):
+def test_order_probe_allows_prior_text_and_does_not_check_companion_keys(steps):
     first, second = tool_frames(), tool_frames(index=1, call_id="opaque-b")
     second[0]["choices"][0]["delta"]["content"] = ""
     frames = [*text_frames()[:2], *first, *second, frame({}, "tool_calls")]
     assert check(steps["streaming.no_content_after_tools"][0], frames) == ("passed", set())
+
+
+@pytest.fixture
+def swatch_frames():
+    return [
+        frame({"role": "assistant", "content": ""}),
+        frame({"reasoning_content": "Two samples"}),
+        frame({"content": "Checking the samples."}),
+        frame({}),
+        tool_frame(0, "lookup_swatch", "swatch-first"),
+        args_frame(0, '{"sample":"M4"}'),
+        tool_frame(1, "lookup_swatch", "swatch-second"),
+        args_frame(1, '{"sample":"V8"}'),
+        frame({}, "tool_calls"),
+    ]
+
+
+def test_channel_exclusivity_accepts_separate_channels_and_does_not_check_order(steps, swatch_frames):
+    step = steps["streaming.channel_exclusivity"][0]
+    assert check(step, swatch_frames) == ("passed", set())
+    swatch_frames.insert(-1, frame({"content": ""}))
+    assert check(step, swatch_frames) == ("passed", set())
+
+
+@pytest.mark.parametrize(("frame_index", "extra"), [
+    (6, {"content": ""}), (6, {"content": None}),
+    (1, {"content": ""}), (2, {"reasoning_content": None}),
+    (0, {"reasoning_content": "", "tool_calls": []}),
+])
+def test_channel_exclusivity_rejects_companion_keys_even_for_placeholders(steps, swatch_frames, frame_index, extra):
+    swatch_frames[frame_index]["choices"][0]["delta"].update(extra)
+    step = steps["streaming.channel_exclusivity"][0]
+    assert check(step, swatch_frames) == ("failed", {"stream_channel_keys_overlap"})
+
+
+def test_channel_exclusivity_requires_an_actual_tool_call(steps):
+    opening, text, finish = text_frames()
+    frames = [opening, frame({"reasoning_content": "Checking"}), text, frame({"tool_calls": []}), finish]
+    assert check(steps["streaming.channel_exclusivity"][0], frames) == ("failed", {"tool_call_missing"})
 
 
 def test_opening_probe_and_tool_phase_probe_do_not_enable_each_other(steps):

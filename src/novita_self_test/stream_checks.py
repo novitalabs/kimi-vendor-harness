@@ -256,6 +256,14 @@ def check_stream(chunks, calls, request, checks, *, complete, done):
             add("stream_first_tool_calls", "first delta must not contain a tool_calls key", path=[*path, "delta", "tool_calls"])
         if "content" not in delta or delta["content"] not in (None, ""):
             add("stream_first_content", "first delta needs a content key with empty string or null", path=[*path, "delta", "content"])
+    if checks.get("channel_exclusivity"):
+        for choice, path in choices:
+            if choice.get("finish_reason") is not None:
+                continue
+            present = [key for key in CHANNELS if key in choice["delta"]]
+            if len(present) > 1:
+                add("stream_channel_keys_overlap", "non-terminal delta has multiple channel keys",
+                    actual=present, path=[*path, "delta"])
     if channels := checks.get("internal_content"):
         _internal_content(choices, channels, complete, add)
     if checks.get("logprobs"):

@@ -137,6 +137,7 @@ def test_template_has_one_valid_source_case_and_no_execution_metadata():
     ("streaming.internal_content", {"request": {"messages": [{"role": "user", "content": "test"}]}}, ["request", "stream_options"]),
     ("streaming.logprobs", {"request": {"messages": [{"role": "user", "content": "test"}], "logprobs": True, "top_logprobs": 21}}, ["request", "top_logprobs"]),
     ("streaming.no_content_after_tools", {"request": {"messages": [{"role": "user", "content": "test"}]}}, ["request", "tool_choice"]),
+    ("streaming.channel_exclusivity", {"request": {"messages": [{"role": "user", "content": "test"}], "tool_choice": "auto"}}, ["request", "tool_choice"]),
 ])
 def test_stream_check_mismatches_are_author_errors(checkout, case_id, change, path):
     file = "capabilities/streaming/cases.jsonl"
@@ -151,5 +152,5 @@ def test_stream_check_mismatches_are_author_errors(checkout, case_id, change, pa
 
 
 def test_committed_cases_remain_semantically_consistent():
-    assert len(load_cases()) == 67
+    assert len(load_cases()) == 68
     assert lint_cases()["status"] == "passed"

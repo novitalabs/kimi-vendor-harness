@@ -26,7 +26,7 @@ def _validate_stream_checks(expect: dict, request: dict, mode: str) -> None:
             count = request["top_logprobs"]
             if request.get("logprobs") is not True or type(count) is not int or not 0 <= count <= 20:
                 raise ConfigError("case_invalid", "top_logprobs requires logprobs=true and an integer count from 0 to 20", path=["request", "top_logprobs"])
-    needs_tools = (any(key in checks for key in ("no_content_after_tools", "tool_argument_streaming", "tool_history"))
+    needs_tools = (any(key in checks for key in ("channel_exclusivity", "no_content_after_tools", "tool_argument_streaming", "tool_history"))
                    or "tool_calls" in checks.get("internal_content", []))
     if needs_tools and request.get("tool_choice") != "required":
         raise ConfigError("case_invalid", "selected stream checks need required tool calls", path=["request", "tool_choice"])

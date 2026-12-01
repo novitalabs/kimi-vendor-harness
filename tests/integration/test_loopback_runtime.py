@@ -204,6 +204,7 @@ def test_http_stream_lifecycle(endpoint, fault):
     (None, 0, "passed", None),
     ("late_text", 1, "failed", "stream_content_after_tools"),
     ("one_tool", 2, "inconclusive", "stream_scenario_unobserved"),
+    ("mixed_keys", 1, "failed", "stream_channel_keys_overlap"),
 ])
 def test_stream_diagnostic_exit_does_not_change_p0_gate(endpoint, tmp_path, capsys, fault, exit_status, row_status, code):
     def responder(handler, req, _n):
@@ -217,7 +218,7 @@ def test_stream_diagnostic_exit_does_not_change_p0_gate(endpoint, tmp_path, caps
             finish["choices"][0]["finish_reason"] = "stop"
         else:
             header_call = header["choices"][0]["delta"]["tool_calls"][0]
-            header_call["function"]["name"] = "lookup_route"
+            header_call["function"]["name"] = req["tools"][0]["function"]["name"]
             chunks.extend([header, arguments])
             if not internal and fault != "one_tool":
                 second, fragment = copy.deepcopy(header), copy.deepcopy(arguments)
@@ -225,6 +226,10 @@ def test_stream_diagnostic_exit_does_not_change_p0_gate(endpoint, tmp_path, caps
                 fragment["choices"][0]["delta"]["tool_calls"][0]["index"] = 1
                 if fault == "late_text":
                     chunks.append({"choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": None}]})
+                elif fault == "mixed_keys":
+                    arguments["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"] = '{"sample":"M4"}'
+                    fragment["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"] = '{"sample":"V8"}'
+                    second["choices"][0]["delta"]["content"] = ""
                 chunks.extend([second, fragment])
         if internal:
             for chunk in chunks[1:]:
@@ -234,12 +239,21 @@ def test_stream_diagnostic_exit_does_not_change_p0_gate(endpoint, tmp_path, caps
     with endpoint(responder) as (access, requests):
         path, saved = tmp_path / "stream-access.json", tmp_path / "stream-plan.json"
         path.write_text(json.dumps(access.public_dict()))
+        diagnostic = "streaming.channel_exclusivity" if fault == "mixed_keys" else "streaming.no_content_after_tools"
         assert main(["plan", "--service-access", str(path), "--select", "streaming.internal_content",
-                     "--select", "streaming.no_content_after_tools", "--max-requests", "4", "--out", str(saved)]) == 0
+                     "--select", diagnostic, "--max-requests", "4", "--out", str(saved)]) == 0
         plan = json.loads(capsys.readouterr().out)
         assert main(["doctor", "--service-access", str(path), "--plan", str(saved)]) == 0
         assert not json.loads(capsys.readouterr().out)["endpoint_probe"] and not requests
-        assert main(["run", "--service-access", str(path), "--plan", str(saved), "--execute"]) == exit_status
+        args = ["run", "--service-access", str(path), "--plan", str(saved), "--execute"]
+        if fault == "mixed_keys":
+            assert plan["opt_in_cases"] == [diagnostic]
+            assert main(args) == 2
+            blocked = json.loads(capsys.readouterr().out)
+            assert blocked["error"]["code"] == "opt_in_ack_required"
+            assert blocked["endpoint_requests"] == 0 and not requests
+            args.append("--allow-opt-in")
+        assert main(args) == exit_status
         report = json.loads(capsys.readouterr().out)
         assert report["plan_sha256"] == plan["plan_sha256"]
         assert len(requests) == report["actual_requests"] == report["planned_requests"] == 4
@@ -247,7 +261,13 @@ def test_stream_diagnostic_exit_does_not_change_p0_gate(endpoint, tmp_path, caps
         assert report["gate_summary"]["status"] == "passed"
         assert report["gate_summary"]["required_cases"] == 1
         assert [row["status"] for row in report["results"]] == ["passed", "passed", "passed", row_status]
-        assert {problem["code"] for problem in report["results"][-1]["problems"]} == ({code} if code else set())
+        last = report["results"][-1]
+        assert last["id"] == diagnostic and last["role"] == "diagnostic"
+        assert {problem["code"] for problem in last["problems"]} == ({code} if code else set())
+        if fault == "mixed_keys":
+            assert requests[-1]["parallel_tool_calls"] is True and requests[-1]["reasoning_effort"] == "max"
+            assert last["problems"][0]["path"] == ["response", "chunks", 3, "choices", 0, "delta"]
+            assert last["problems"][0]["actual"] == ["content", "tool_calls"]
         assert all(evidence(report, index)["request_sent"] for index in range(4))
 
 

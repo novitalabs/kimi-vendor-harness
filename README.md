@@ -5,7 +5,7 @@ output, reasoning channels, SSE, usage, prompt/parser behavior and multi-turn
 state. It is **not** vendor acceptance or a planning, reasoning, coding, vision
 or long-context quality benchmark.
 
-The catalog has **67 endpoint cases**. Default `smoke` is **9 cases / 13 HTTP
+The catalog has **68 endpoint cases**. Default `smoke` is **9 cases / 13 HTTP
 requests** for `kimi-k3` and `kimi-k3-flash`. `kimi-k31-pro` is a **provisional,
 blocked contract scaffold**, not verified support; it inherits no K3/Flash token
 ids, efforts or API policy.

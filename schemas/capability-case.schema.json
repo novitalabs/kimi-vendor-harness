@@ -61,7 +61,8 @@
             "stream_checks": {
               "type": "object", "additionalProperties": false, "minProperties": 1,
               "properties": {
-                "first_frame": {"const": true}, "no_content_after_tools": {"const": true},
+                "first_frame": {"const": true}, "channel_exclusivity": {"const": true},
+                "no_content_after_tools": {"const": true},
                 "logprobs": {"const": true}, "usage": {"const": true}, "no_usage_summary": {"const": true},
                 "tool_history": {"const": true}, "tool_argument_streaming": {"type": "integer", "minimum": 1},
                 "internal_content": {"type": "array", "minItems": 1, "uniqueItems": true,
