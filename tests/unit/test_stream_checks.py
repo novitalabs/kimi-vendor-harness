@@ -10,6 +10,7 @@ import pytest
 from novita_self_test.capability_runtime import _outcome, assert_reply, parse_reply
 from novita_self_test.case_catalog import load_cases, read_request
 from novita_self_test.config import workspace_root
+from novita_self_test.stream_checks import _argument_fragment
 
 
 @pytest.fixture(scope="module")
@@ -164,6 +165,29 @@ def test_argument_incrementality_counts_distinct_nonempty_frames(steps, shape):
     frames.extend([args_frame(0, body)] if shape in {"buffered", "short"} else segments)
     want = ("passed", set()) if shape == "split" else ("inconclusive", {"stream_scenario_unobserved"}) if shape == "short" else ("failed", {"stream_tool_arguments_buffered"})
     assert check(step, [*frames, finish]) == want
+
+
+def test_argument_fragment_counts_whitespace_inside_strings_across_escape_boundaries():
+    fragments = (' {"label": "letter \\', '"', "  ", 'A"}', " \t\r\n")
+    assert json.loads("".join(fragments)) == {"label": 'letter "  A'}
+    state = (False, False)
+    payload = []
+    for text in fragments:
+        state, has_payload = _argument_fragment(text, state)
+        payload.append(has_payload)
+    assert payload == [True, True, True, True, False]
+    assert state == (False, False)
+
+
+def test_argument_increments_preserve_whitespace_in_json_values(steps):
+    label = 'A linen panel contains "woven" marks. ' * 10 + '  finished'
+    original = steps["streaming.tool_argument_fragments"][0]
+    step = {**original, "expect": {**original["expect"], "arguments_schema": {"const": {"label": label}}}}
+    arguments = json.dumps({"label": label})
+    prefix, suffix = arguments.split("   finished")
+    frames = [text_frames()[0], tool_frame(0, "draft_label", "sample"),
+              args_frame(0, prefix), args_frame(0, "   "), args_frame(0, "finished" + suffix), frame({}, "tool_calls")]
+    assert check(step, frames) == ("passed", set())
 
 
 def test_finalized_schema_failure_is_preserved_without_done(steps):
@@ -345,18 +369,23 @@ def test_usage_counter_types_are_checked_in_every_observed_position(steps, locat
     assert check(steps["usage.stream_positions"][0], frames) == ("failed", {"stream_usage_invalid"})
 
 
-@pytest.mark.parametrize(("indices", "call_id", "code"), [
-    ([0], "lookup_bay_9", None), ([0], "arbitrary-key", None),
-    ([0], "lookup_bay_2", "stream_tool_id_suffix"), ([0], "lookup_time_8", "stream_tool_id_reused"),
-    ([1], "arbitrary-key", "stream_tool_index_order"), ([0, 2], "arbitrary-key", "stream_tool_index_order"),
-    ([0, 1, 0], "arbitrary-key", "stream_tool_index_order"),
+@pytest.mark.parametrize(("indices", "ids", "status", "codes"), [
+    ([0, 1], ["lookup_bay_9", "lookup_bay_10"], "passed", set()),
+    ([0, 1], ["arbitrary-key", "lookup_bay_10"], "passed", set()),
+    ([0, 1], ["lookup_bay_9", "lookup_bay_11"], "failed", {"stream_tool_id_suffix"}),
+    ([0, 1], ["lookup_bay_2", "another-key"], "failed", {"stream_tool_id_suffix"}),
+    ([0, 1], ["lookup_time_8", "another-key"], "failed", {"stream_tool_id_reused"}),
+    ([0, 2], ["arbitrary-key", "another-key"], "failed", {"stream_tool_index_order"}),
 ])
-def test_history_uses_largest_cross_name_suffix_and_response_local_call_indices(steps, indices, call_id, code):
-    start = text_frames()[0]
-    calls = tool_frames(indices[0], "lookup_bay", call_id)
-    if len(indices) > 1:
-        calls.extend(tool_frames(indices[1], "lookup_bay", "another-key"))
-    if len(indices) > 2:
-        calls.append(args_frame(indices[-1], " "))
-    frames = [start, *calls, frame({}, "tool_calls")]
-    assert check(steps["conversation_state.stream_tool_ids"][0], frames) == (("failed", {code}) if code else ("passed", set()))
+def test_history_uses_largest_cross_name_suffix_and_response_local_call_indices(steps, indices, ids, status, codes):
+    calls = [chunk for index, call_id in zip(indices, ids, strict=True) for chunk in tool_frames(index, "lookup_bay", call_id)]
+    frames = [text_frames()[0], *calls, frame({}, "tool_calls")]
+    assert check(steps["conversation_state.stream_tool_ids"][0], frames) == (status, codes)
+
+
+def test_history_needs_distinct_tool_starts_for_clustering(steps):
+    first = tool_frames(0, "lookup_bay", "lookup_bay_9")
+    second = tool_frames(1, "lookup_bay", "lookup_bay_10")
+    calls = [call for chunk in [*first, *second] for call in chunk["choices"][0]["delta"]["tool_calls"]]
+    frames = [text_frames()[0], frame({"tool_calls": calls}), frame({}, "tool_calls")]
+    assert check(steps["conversation_state.stream_tool_ids"][0], frames) == ("inconclusive", {"stream_scenario_unobserved"})

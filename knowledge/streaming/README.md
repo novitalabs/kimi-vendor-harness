@@ -32,6 +32,11 @@ on a tool frame is a channel-exclusivity failure, not an ordering failure;
 a standalone `content` frame after tool output is an ordering failure even
 when it carries only one key.
 
+`conversation_state.stream_tool_ids` asks for two lookups in one request.
+A single response-local tool slot can show index reset and ID continuity,
+but cannot show clustering. The required gate stays incomplete unless tool
+starts appear in separate frames; observed index or ID violations still fail.
+
 The harness still requests a usage summary by default. An explicit
 `stream_options` object is sent as authored, including an empty object or
 `include_usage: false`. Cases that check usage placement read the finish
@@ -40,13 +45,15 @@ and summary separately, before either can hide a missing or malformed field.
 A successful internal-content check proves wire shape and positional alignment
 of the two arrays, not checkpoint token identity, the generation prefix, or
 selected-logprob values. The top-alternative check uses a text-only request.
-Tool incrementality is measured in distinct SSE frames, not HTTP writes or
-latency. Too-short arguments or missing separate tool-call starts in the
-between-calls probe are inconclusive, not passes. At a clean EOF, a normal
-`tool_calls` finish closes the arguments even if `[DONE]` is missing. Known
-argument or buffering failures still fail; without a known failure, missing
-`[DONE]` is incomplete. An unfinished tool call does not establish argument
-validity or buffering.
+Selected and candidate token strings must be UTF-8 encodable even when their
+`bytes` field is null. Tool incrementality is measured in distinct SSE frames
+with argument payload, not HTTP writes or latency. JSON padding outside
+strings does not count; whitespace inside strings is preserved. Too-short
+arguments or missing separate tool-call starts in the between-calls probe are
+inconclusive, not passes. At a clean EOF, a normal `tool_calls` finish closes
+the arguments even if `[DONE]` is missing. Known argument or buffering
+failures still fail; without a known failure, missing `[DONE]` is incomplete.
+An unfinished tool call does not establish argument validity or buffering.
 
 Parser vectors exercise arbitrary chunk boundaries and malformed calls, but
 cannot prove real endpoint traffic. Text vectors cannot establish token-id

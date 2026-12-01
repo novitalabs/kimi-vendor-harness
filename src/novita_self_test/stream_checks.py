@@ -57,16 +57,19 @@ def _logprob_entry(entry, path, add):
         add("stream_logprob_entry_invalid", "logprob entry must be an object", path=path)
         return
     token, value, octets = entry.get("token"), entry.get("logprob"), entry.get("bytes")
-    if not isinstance(token, str):
+    encoded = None
+    if isinstance(token, str):
+        try:
+            encoded = token.encode("utf-8")
+        except UnicodeEncodeError:
+            add("stream_logprob_entry_invalid", "token must be UTF-8 encodable", path=[*path, "token"])
+    else:
         add("stream_logprob_entry_invalid", "token must be a string", path=[*path, "token"])
     if "logprob" not in entry or (value is not None and type(value) not in (int, float)):
         add("stream_logprob_entry_invalid", "logprob must be present as a number or null", path=[*path, "logprob"])
     valid_bytes = octets is None or isinstance(octets, list) and all(type(item) is int and 0 <= item <= 255 for item in octets)
-    if valid_bytes and octets is not None and isinstance(token, str):
-        try:
-            valid_bytes = bytes(octets) == token.encode("utf-8")
-        except UnicodeEncodeError:
-            valid_bytes = False
+    if valid_bytes and octets is not None and encoded is not None:
+        valid_bytes = bytes(octets) == encoded
     if "bytes" not in entry or not valid_bytes:
         add("stream_logprob_entry_invalid", "bytes must be present as UTF-8 bytes matching token, or null", path=[*path, "bytes"])
 
@@ -115,11 +118,27 @@ def _logprobs(chunks, choices, request, complete, add):
         add("stream_scenario_unobserved", "no text delta to exercise the logprobs scenario")
 
 
+def _argument_fragment(text: str, state: tuple[bool, bool]) -> tuple[tuple[bool, bool], bool]:
+    # JSON whitespace outside strings is padding; inside strings it is data.
+    # Track quotes and escapes across fragments without changing the wire text.
+    in_string, escaped = state
+    has_payload = bool(text) and (in_string or bool(text.strip(" \t\r\n")))
+    for char in text:
+        if escaped:
+            escaped = False
+        elif char == '"':
+            in_string = not in_string
+        elif in_string and char == "\\":
+            escaped = True
+    return (in_string, escaped), has_payload
+
+
 def _tool_checks(choices, calls, request, checks, complete, tool_choice_finished, add):
     after_tools = checks.get("no_content_after_tools")
-    arg_min = checks.get("tool_argument_streaming")
+    arg_min = checks.get("tool_argument_streaming") if tool_choice_finished else None
     history = checks.get("tool_history")
     indices, argument_frames = set(), Counter()
+    argument_state: dict[int, tuple[bool, bool]] = {}
     last_index = None
     saw_tools = False
     tool_start_frames = 0
@@ -148,15 +167,17 @@ def _tool_checks(choices, calls, request, checks, complete, tool_choice_finished
                     path=[*path, "delta", "tool_calls", offset, "index"])
             function = tool.get("function")
             args = function.get("arguments") if isinstance(function, dict) else None
-            if isinstance(args, str) and args:
-                with_arguments.add(index)
+            if arg_min is not None and isinstance(args, str) and args:
+                argument_state[index], has_payload = _argument_fragment(args, argument_state.get(index, (False, False)))
+                if has_payload:
+                    with_arguments.add(index)
             indices.add(index)
             last_index = index
         argument_frames.update(with_arguments)  # Multiple fragments in one SSE frame count once.
         tool_start_frames += started_call
     if complete and after_tools and calls and tool_start_frames < 2:
         add("stream_scenario_unobserved", "tool calls must start in separate frames to exercise the gap between calls")
-    if arg_min is not None and tool_choice_finished:
+    if arg_min is not None:
         for index, call in enumerate(calls):
             path = ["response", "calls", index, "arguments"]
             if len(call["arguments"]) < arg_min:
@@ -164,9 +185,11 @@ def _tool_checks(choices, calls, request, checks, complete, tool_choice_finished
                     add("stream_scenario_unobserved", "arguments were too short to test buffering", expected=arg_min,
                         actual=len(call["arguments"]), path=path)
             elif argument_frames[call["index"]] < 2:
-                add("stream_tool_arguments_buffered", "long arguments need at least two nonempty SSE increments",
+                add("stream_tool_arguments_buffered", "long arguments need payload in at least two SSE frames",
                     expected=2, actual=argument_frames[call["index"]], path=path)
     if history:
+        if complete and calls and tool_start_frames < 2:
+            add("stream_scenario_unobserved", "tool calls must start in separate frames to check history clustering")
         _tool_history(calls, request, add)
 
 

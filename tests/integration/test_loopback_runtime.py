@@ -203,6 +203,8 @@ def test_http_stream_lifecycle(endpoint, fault):
 @pytest.mark.parametrize(("shape", "finish_reason", "done", "exit_status", "wire_codes", "argument_code"), [
     ("invalid_json", "tool_calls", False, 1, {"stream_done_missing"}, "arguments_json_invalid"),
     ("buffered", "tool_calls", False, 1, {"stream_done_missing"}, "stream_tool_arguments_buffered"),
+    ("padding", "tool_calls", True, 1, set(), "stream_tool_arguments_buffered"),
+    ("padding", "tool_calls", False, 1, {"stream_done_missing"}, "stream_tool_arguments_buffered"),
     ("split", "tool_calls", False, 2, {"stream_done_missing"}, None),
     ("split", "tool_calls", True, 0, set(), None),
     ("unfinished", None, False, 2, {"stream_finish_count_invalid", "stream_done_missing"}, None),
@@ -213,7 +215,12 @@ def test_tool_arguments_at_sse_eof(endpoint, tmp_path, capsys, shape, finish_rea
     arguments = json.dumps({"label": "A tiled mosaic catches the morning light. " * 15})
     if shape in {"invalid_json", "unfinished"}:
         arguments = arguments[:-2]
-    parts = (arguments[:55], arguments[55:]) if shape in {"split", "invalid_json"} else (arguments,)
+    if shape in {"split", "invalid_json"}:
+        parts = (arguments[:55], arguments[55:])
+    elif shape == "padding":
+        parts = (arguments, " \t\r\n")
+    else:
+        parts = (arguments,)
     chunks = [opening, tool_header]
     for part in parts:
         delta = copy.deepcopy(fragment)
@@ -241,9 +248,54 @@ def test_tool_arguments_at_sse_eof(endpoint, tmp_path, capsys, shape, finish_rea
         response = evidence(report)["response"]
         assert response["finish_reason"] == finish_reason
         assert response["done"] == done and response["incomplete"] == (not done)
-        assert response["raw"] == raw and response["calls"][0]["arguments"] == arguments
+        assert response["raw"] == raw and response["calls"][0]["arguments"] == "".join(parts)
         assert {error["code"] for error in response["errors"]} == wire_codes
         assert all(error["category"] == "incomplete" for error in response["errors"])
+        if shape == "padding":
+            problem = next(p for p in row["problems"] if p["code"] == argument_code)
+            assert problem["actual"] == 1
+
+
+@pytest.mark.parametrize(("indices", "exit_status", "gate_status", "codes"), [
+    ([0, 1], 0, "passed", set()),
+    ([0], 2, "incomplete", {"stream_scenario_unobserved"}),
+    ([0, 1, 0], 1, "failed", {"stream_tool_index_order"}),
+    ([1], 1, "failed", {"stream_tool_index_order", "stream_scenario_unobserved"}),
+    ([], 1, "failed", {"tool_call_missing"}),
+])
+def test_tool_history_gate_requires_cluster_evidence(endpoint, tmp_path, capsys, indices, exit_status, gate_status, codes):
+    opening, _, _, finish, _ = frames()
+    chunks = [opening]
+    for index in dict.fromkeys(indices):
+        chunks.append({"choices": [{"index": 0, "delta": {"tool_calls": [
+            {"index": index, **call(name="lookup_bay", id=f"opaque-bay-{index}", arguments="")}
+        ]}, "finish_reason": None}]})
+        chunks.append({"choices": [{"index": 0, "delta": {"tool_calls": [
+            {"index": index, "function": {"arguments": json.dumps({"route": ("R2", "L6")[index]})}}
+        ]}, "finish_reason": None}]})
+    if indices == [0, 1, 0]:
+        chunks.append({"choices": [{"index": 0, "delta": {"tool_calls": [
+            {"index": 0, "function": {"arguments": " "}}
+        ]}, "finish_reason": None}]})
+    if not indices:
+        finish["choices"][0]["finish_reason"] = "stop"
+    chunks.append(finish)
+    with endpoint(lambda handler, _req, _n: send(handler, raw=sse(chunks), stream=True)) as (access, requests):
+        access_path = tmp_path / "history-access.json"
+        access_path.write_text(json.dumps(access.public_dict()))
+        assert main(["run", "--service-access", str(access_path), "--select", "conversation_state.stream_tool_ids",
+                     "--execute", "--max-requests", "1"]) == exit_status
+        report = json.loads(capsys.readouterr().out)
+        assert len(requests) == report["actual_requests"] == report["planned_requests"] == 1
+        assert requests[0]["parallel_tool_calls"] is True
+        gate = report["gate_summary"]
+        assert report["status"] == gate["status"] == gate_status
+        assert gate["required_cases"] == 1
+        row, = report["results"]
+        assert gate["gaps"] == ([row["id"]] if gate_status == "incomplete" else [])
+        assert gate["failures"] == ([row["id"]] if gate_status == "failed" else [])
+        assert row["status"] == ("inconclusive" if gate_status == "incomplete" else gate_status)
+        assert {p["code"] for p in row["problems"]} == codes
 
 
 @pytest.mark.parametrize(("fault", "exit_status", "row_status", "code"), [
@@ -343,26 +395,44 @@ def test_rejected_stream_options_fail_instead_of_skipping(endpoint, selector, bu
             assert all(req["stream_options"] == {"include_internal_content": True} for req in requests)
 
 
-def test_malformed_logprob_token_can_be_reported_without_an_encoding_crash(endpoint):
+@pytest.mark.parametrize("fault", [None, "selected_with_bytes", "selected_null_bytes", "candidate_null_bytes"])
+def test_logprob_token_encoding_is_checked_independently_of_bytes(endpoint, fault):
     invalid_text = chr(0xD800)
 
     def responder(handler, req, _n):
         start, _, _, finish, _ = frames()
-        choice = {"index": 0, "delta": {"content": "local"}, "finish_reason": None}
+        choice = {"index": 0, "delta": {"content": "café"}, "finish_reason": None}
         finish["choices"][0]["finish_reason"] = "stop"
         if req.get("logprobs"):
-            choice["logprobs"] = {"content": [{"token": invalid_text, "logprob": -1, "bytes": [97], "top_logprobs": [
-                {"token": chr(97 + i), "logprob": None, "bytes": None} for i in range(20)
-            ]}]}
+            top = [{"token": chr(0x3B1 + i), "logprob": None, "bytes": None} for i in range(20)]
+            entry = {"token": "café", "logprob": -1, "bytes": None, "top_logprobs": top}
+            if fault == "candidate_null_bytes":
+                top[0]["token"] = invalid_text
+            elif fault:
+                entry["token"] = invalid_text
+                if fault == "selected_with_bytes":
+                    entry["bytes"] = [97]
+            choice["logprobs"] = {"content": [entry]}
             finish["choices"][0]["logprobs"] = {"content": []}
         send(handler, raw=sse([start, {"choices": [choice]}, finish]), stream=True)
 
     with endpoint(responder) as (access, requests):
         report = runtime.run_plan(catalog_plan("streaming.logprobs"), access, max_requests=2)
-        assert report["status"] == "failed" and len(requests) == report["actual_requests"] == 2
-        assert [row["status"] for row in report["results"]] == ["failed", "passed"]
-        assert [p["code"] for p in report["results"][0]["problems"]] == ["stream_logprob_entry_invalid"]
-        assert evidence(report)["response"]["chunks"][1]["choices"][0]["logprobs"]["content"][0]["token"] == invalid_text
+        want = "failed" if fault else "passed"
+        assert report["status"] == want and len(requests) == report["actual_requests"] == 2
+        assert [row["status"] for row in report["results"]] == [want, "passed"]
+        response = evidence(report)["response"]
+        assert not response["errors"] and not response["invalid_utf8"]
+        if fault:
+            assert r"\ud800" in response["raw"]
+            entry = response["chunks"][1]["choices"][0]["logprobs"]["content"][0]
+            path = ["response", "chunks", 1, "choices", 0, "logprobs", "content", 0]
+            if fault == "candidate_null_bytes":
+                entry = entry["top_logprobs"][0]
+                path.extend(["top_logprobs", 0])
+            problem, = report["results"][0]["problems"]
+            assert problem["code"] == "stream_logprob_entry_invalid" and problem["path"] == [*path, "token"]
+            assert entry["token"] == invalid_text
 
 
 @pytest.mark.parametrize("done", [False, True])
