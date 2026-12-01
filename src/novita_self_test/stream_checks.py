@@ -115,7 +115,7 @@ def _logprobs(chunks, choices, request, complete, add):
         add("stream_scenario_unobserved", "no text delta to exercise the logprobs scenario")
 
 
-def _tool_checks(choices, calls, request, checks, complete, add):
+def _tool_checks(choices, calls, request, checks, complete, tool_choice_finished, add):
     after_tools = checks.get("no_content_after_tools")
     arg_min = checks.get("tool_argument_streaming")
     history = checks.get("tool_history")
@@ -156,12 +156,13 @@ def _tool_checks(choices, calls, request, checks, complete, add):
         tool_start_frames += started_call
     if complete and after_tools and calls and tool_start_frames < 2:
         add("stream_scenario_unobserved", "tool calls must start in separate frames to exercise the gap between calls")
-    for index, call in enumerate(calls):
-        if arg_min is not None and complete:
+    if arg_min is not None and tool_choice_finished:
+        for index, call in enumerate(calls):
             path = ["response", "calls", index, "arguments"]
             if len(call["arguments"]) < arg_min:
-                add("stream_scenario_unobserved", "arguments were too short to test buffering", expected=arg_min,
-                    actual=len(call["arguments"]), path=path)
+                if complete:
+                    add("stream_scenario_unobserved", "arguments were too short to test buffering", expected=arg_min,
+                        actual=len(call["arguments"]), path=path)
             elif argument_frames[call["index"]] < 2:
                 add("stream_tool_arguments_buffered", "long arguments need at least two nonempty SSE increments",
                     expected=2, actual=argument_frames[call["index"]], path=path)
@@ -242,7 +243,7 @@ def _usage(chunks, choices, request, checks, done, add):
             _usage_details(usage, [*path, "usage"], add)
 
 
-def check_stream(chunks, calls, request, checks, *, complete, done):
+def check_stream(chunks, calls, request, checks, *, complete, done, tool_choice_finished):
     problems = []
 
     def add(code, message, **details):
@@ -269,7 +270,7 @@ def check_stream(chunks, calls, request, checks, *, complete, done):
     if checks.get("logprobs"):
         _logprobs(chunks, choices, request, complete, add)
     if any(key in checks for key in ("no_content_after_tools", "tool_argument_streaming", "tool_history")):
-        _tool_checks(choices, calls, request, checks, complete, add)
+        _tool_checks(choices, calls, request, checks, complete, tool_choice_finished, add)
     if checks.get("usage") or checks.get("no_usage_summary"):
         _usage(chunks, choices, request, checks, done, add)
     return problems

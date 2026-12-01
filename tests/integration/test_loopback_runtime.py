@@ -200,6 +200,52 @@ def test_http_stream_lifecycle(endpoint, fault):
         assert evidence(report)["response"]["raw"] == raw
 
 
+@pytest.mark.parametrize(("shape", "finish_reason", "done", "exit_status", "wire_codes", "argument_code"), [
+    ("invalid_json", "tool_calls", False, 1, {"stream_done_missing"}, "arguments_json_invalid"),
+    ("buffered", "tool_calls", False, 1, {"stream_done_missing"}, "stream_tool_arguments_buffered"),
+    ("split", "tool_calls", False, 2, {"stream_done_missing"}, None),
+    ("split", "tool_calls", True, 0, set(), None),
+    ("unfinished", None, False, 2, {"stream_finish_count_invalid", "stream_done_missing"}, None),
+])
+def test_tool_arguments_at_sse_eof(endpoint, tmp_path, capsys, shape, finish_reason, done, exit_status, wire_codes, argument_code):
+    opening, tool_header, fragment, finish, _ = frames()
+    tool_header["choices"][0]["delta"]["tool_calls"][0]["function"]["name"] = "draft_label"
+    arguments = json.dumps({"label": "A tiled mosaic catches the morning light. " * 15})
+    if shape in {"invalid_json", "unfinished"}:
+        arguments = arguments[:-2]
+    parts = (arguments[:55], arguments[55:]) if shape in {"split", "invalid_json"} else (arguments,)
+    chunks = [opening, tool_header]
+    for part in parts:
+        delta = copy.deepcopy(fragment)
+        delta["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"] = part
+        chunks.append(delta)
+    if finish_reason is not None:
+        finish["choices"][0]["finish_reason"] = finish_reason
+        chunks.append(finish)
+    raw = sse(chunks, done=done)
+    with endpoint(lambda handler, _req, _n: send(handler, raw=raw, stream=True)) as (access, requests):
+        path = tmp_path / "access.json"
+        path.write_text(json.dumps(access.public_dict()))
+        assert main(["run", "--service-access", str(path), "--select", "streaming.tool_argument_fragments",
+                     "--execute", "--max-requests", "1"]) == exit_status
+        report = json.loads(capsys.readouterr().out)
+        assert len(requests) == report["actual_requests"] == report["planned_requests"] == 1
+        assert report["status"] == {0: "passed", 1: "failed", 2: "incomplete"}[exit_status]
+        assert report["gate_summary"]["status"] == "not_selected"
+        row, = report["results"]
+        assert row["status"] == {0: "passed", 1: "failed", 2: "inconclusive"}[exit_status]
+        assert row["failure_class"] is None
+        assert {p["code"] for p in row["problems"]} == (
+            ({"response_incomplete"} if wire_codes else set()) | ({argument_code} if argument_code else set())
+        )
+        response = evidence(report)["response"]
+        assert response["finish_reason"] == finish_reason
+        assert response["done"] == done and response["incomplete"] == (not done)
+        assert response["raw"] == raw and response["calls"][0]["arguments"] == arguments
+        assert {error["code"] for error in response["errors"]} == wire_codes
+        assert all(error["category"] == "incomplete" for error in response["errors"])
+
+
 @pytest.mark.parametrize(("fault", "exit_status", "row_status", "code"), [
     (None, 0, "passed", None),
     ("late_text", 1, "failed", "stream_content_after_tools"),

@@ -42,8 +42,11 @@ of the two arrays, not checkpoint token identity, the generation prefix, or
 selected-logprob values. The top-alternative check uses a text-only request.
 Tool incrementality is measured in distinct SSE frames, not HTTP writes or
 latency. Too-short arguments or missing separate tool-call starts in the
-between-calls probe are inconclusive, not passes. Observed malformed frames
-still fail.
+between-calls probe are inconclusive, not passes. At a clean EOF, a normal
+`tool_calls` finish closes the arguments even if `[DONE]` is missing. Known
+argument or buffering failures still fail; without a known failure, missing
+`[DONE]` is incomplete. An unfinished tool call does not establish argument
+validity or buffering.
 
 Parser vectors exercise arbitrary chunk boundaries and malformed calls, but
 cannot prove real endpoint traffic. Text vectors cannot establish token-id

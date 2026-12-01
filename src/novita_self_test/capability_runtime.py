@@ -285,6 +285,38 @@ def parse_reply(status: int, text: str, *, stream: bool, headers: dict[str, str]
     return reply
 
 
+def _tool_choice_finished(reply: Reply) -> bool:
+    # The choice closes the arguments; DONE closes the SSE stream. Do not
+    # infer finalized arguments from an invalid finish or a read failure.
+    if reply.finish_reason != "tool_calls" or any(
+        error.category == "transport" or error.code in {
+            "stream_finish_delta_invalid", "stream_choice_count_invalid", "stream_data_after_finish",
+            "stream_data_after_done", "response_utf8_invalid",
+        } for error in reply.errors
+    ):
+        return False
+    return not reply.incomplete or (
+        not reply.done and any(error.code == "stream_done_missing" for error in reply.errors)
+    )
+
+
+def _assert_tool_arguments(call, expect, index, selected, add):
+    try:
+        if not isinstance(call["arguments"], str) or not call["arguments"]:
+            raise ValueError("missing JSON arguments")
+        value = strict_json(call["arguments"])
+        if not isinstance(value, dict):
+            add("arguments_object_required", "generated tool arguments must be a JSON object", "object", value)
+        if selected and "arguments_schema" in expect:
+            for error in oracle_validator(expect["arguments_schema"]).iter_errors(value):
+                add("arguments_schema_mismatch", error.message, error.validator_value, error.instance,
+                    ["calls", index, "arguments", *error.absolute_path])
+    except (ValueError, TypeError):
+        add("arguments_json_invalid", "arguments are not a nonempty valid JSON string", actual=call.get("arguments"))
+    if selected and "forbidden_arguments" in expect and call["arguments"] == expect["forbidden_arguments"]:
+        add("arguments_history_repeated", "arguments repeat forbidden history")
+
+
 def assert_reply(reply: Reply, expect: dict[str, Any], previous: list[Reply], *,
                  request: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     problems = [issue("response_incomplete" if error.category == "incomplete" else "response_invalid", error.message,
@@ -312,11 +344,13 @@ def assert_reply(reply: Reply, expect: dict[str, Any], previous: list[Reply], *,
     if reply.finish_reason == "content_filter" and expect.get("finish_reason") != "content_filter":
         add("generation_filtered", "generation was filtered; task contract is inconclusive")
     stream_checks = expect.get("stream_checks")
+    tool_choice_finished = bool(stream_checks) and _tool_choice_finished(reply)
     if stream_checks:
         if request is None or request.get("stream") is not True:
             raise ValueError("stream checks require the actual streaming request")
         problems.extend(check_stream(reply.chunks, reply.calls, request, stream_checks,
-                                     complete=not uncertain and not reply.incomplete, done=reply.done))
+                                     complete=not uncertain and not reply.incomplete, done=reply.done,
+                                     tool_choice_finished=tool_choice_finished))
     if expect.get("no_marker_leak") and any(marker in reply.content for marker in MARKERS):
         add("marker_leaked", "structural marker leaked into content")
     if expect.get("reasoning") is False and reply.reasoning:
@@ -326,8 +360,12 @@ def assert_reply(reply: Reply, expect: dict[str, Any], previous: list[Reply], *,
     for index, call in enumerate(reply.calls):
         if "tool_names" in expect and call.get("name") not in expect["tool_names"]:
             add("tool_name_undeclared", "undeclared/unexpected tool", expect["tool_names"], call.get("name"), ["calls", index, "name"])
-    # Preserve already observable wire failures; don't judge unfinished JSON/turns.
+    # Keep completion-dependent checks gated, except for finalized tool
+    # arguments when the normal tool finish arrived before a clean SSE EOF.
     if uncertain or (stream_checks and reply.incomplete):
+        if tool_choice_finished:
+            for index, call in enumerate(reply.calls):
+                _assert_tool_arguments(call, expect, index, index == 0 or not expect.get("first_call_only"), add)
         return problems
     if expect.get("finish_reason") and reply.finish_reason != expect["finish_reason"]:
         add("finish_reason_mismatch", "finish reason differs", expect["finish_reason"], reply.finish_reason)
@@ -354,20 +392,7 @@ def assert_reply(reply: Reply, expect: dict[str, Any], previous: list[Reply], *,
             add("tool_name_empty", "empty tool name", actual=call.get("name"), path=["calls", index, "name"])
     for index, call in enumerate(reply.calls):
         selected = index == 0 or not expect.get("first_call_only")
-        try:
-            if not isinstance(call["arguments"], str) or not call["arguments"]:
-                raise ValueError("missing JSON arguments")
-            value = strict_json(call["arguments"])
-            if not isinstance(value, dict):
-                add("arguments_object_required", "generated tool arguments must be a JSON object", "object", value)
-            if selected and "arguments_schema" in expect:
-                for error in oracle_validator(expect["arguments_schema"]).iter_errors(value):
-                    add("arguments_schema_mismatch", error.message, error.validator_value, error.instance,
-                        ["calls", index, "arguments", *error.absolute_path])
-        except (ValueError, TypeError):
-            add("arguments_json_invalid", "arguments are not a nonempty valid JSON string", actual=call.get("arguments"))
-        if selected and "forbidden_arguments" in expect and call["arguments"] == expect["forbidden_arguments"]:
-            add("arguments_history_repeated", "arguments repeat forbidden history")
+        _assert_tool_arguments(call, expect, index, selected, add)
         if selected and "id_min_suffix" in expect:
             match = re.fullmatch(r".+_(\d+)", call.get("id") or "")
             if not match or int(match.group(1)) < expect["id_min_suffix"]:

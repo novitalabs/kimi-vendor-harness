@@ -115,6 +115,7 @@ def test_channel_exclusivity_rejects_companion_keys_even_for_placeholders(steps,
     swatch_frames[frame_index]["choices"][0]["delta"].update(extra)
     step = steps["streaming.channel_exclusivity"][0]
     assert check(step, swatch_frames) == ("failed", {"stream_channel_keys_overlap"})
+    assert check(step, swatch_frames[:-1], done=False) == ("failed", {"response_incomplete", "stream_channel_keys_overlap"})
 
 
 def test_channel_exclusivity_requires_an_actual_tool_call(steps):
@@ -138,6 +139,7 @@ def test_two_tool_probe_does_not_pass_without_tools(steps):
     assert check(step, frames) == ("inconclusive", {"stream_scenario_unobserved"})
     frames.insert(-1, frame({"content": ""}))  # Directly observed fault beats missing scenario evidence.
     assert check(step, frames, done=False) == ("failed", {"response_incomplete", "stream_content_after_tools"})
+    assert check(step, frames[:-1], done=False) == ("failed", {"response_incomplete", "stream_content_after_tools"})
 
 
 def test_two_tools_start_in_distinct_frames_to_test_the_gap(steps):
@@ -162,6 +164,34 @@ def test_argument_incrementality_counts_distinct_nonempty_frames(steps, shape):
     frames.extend([args_frame(0, body)] if shape in {"buffered", "short"} else segments)
     want = ("passed", set()) if shape == "split" else ("inconclusive", {"stream_scenario_unobserved"}) if shape == "short" else ("failed", {"stream_tool_arguments_buffered"})
     assert check(step, [*frames, finish]) == want
+
+
+def test_finalized_schema_failure_is_preserved_without_done(steps):
+    original = steps["streaming.tool_argument_fragments"][0]
+    step = {**original, "expect": {**original["expect"], "arguments_schema": {
+        "type": "object", "properties": {"label": {"type": "string"}}, "required": ["label"],
+    }}}
+    arguments = json.dumps({"label": False, "notes": "tile " * 60})
+    frames = [text_frames()[0], tool_frame(0, "draft_label", "sample"),
+              args_frame(0, arguments[:50]), args_frame(0, arguments[50:]), frame({}, "tool_calls")]
+    assert check(step, frames, done=False) == ("failed", {"response_incomplete", "arguments_schema_mismatch"})
+
+
+@pytest.mark.parametrize(("finish", "code"), [("length", "output_truncated"), ("content_filter", "generation_filtered")])
+def test_abnormal_finish_does_not_finalize_tool_arguments(steps, finish, code):
+    step = steps["streaming.tool_argument_fragments"][0]
+    frames = [text_frames()[0], tool_frame(0, "draft_label", "sample"),
+              args_frame(0, '{"label":"' + "partial " * 50), frame({}, finish)]
+    for done in (True, False):
+        codes = {code} if done else {code, "response_incomplete"}
+        assert check(step, frames, done=done) == ("inconclusive", codes)
+
+
+def test_malformed_finish_is_not_evidence_of_finalized_arguments(steps):
+    step = steps["streaming.tool_argument_fragments"][0]
+    frames = [text_frames()[0], tool_frame(0, "draft_label", "sample"),
+              args_frame(0, '{"label":"' + "partial " * 50), frame({"content": ""}, "tool_calls")]
+    assert check(step, frames, done=False) == ("failed", {"response_incomplete", "response_invalid"})
 
 
 @pytest.mark.parametrize("step_index", [0, 1, 2], ids=["text", "reasoning", "tool"])
