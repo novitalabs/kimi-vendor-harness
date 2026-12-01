@@ -347,6 +347,55 @@ def test_internal_content_rejects_delta_placement_and_no_witness(steps):
     assert check(steps["streaming.internal_content"][2], [start, finish]) == ("failed", {"tool_call_missing", "stream_scenario_unobserved"})
 
 
+@pytest.mark.parametrize(("scores", "done"), [
+    ([-9999.0, -9999.0, -0.875], True),
+    ([-9999.0, -9999.0, -0.875], False),
+    ([-9999.0, -9999.0, 0.0], True),
+    ([-9999.0, -9999.0, 0.0], False),
+    ([-9999.0, -9999.0], True),
+], ids=["negative-done", "negative-eof", "zero-done", "zero-eof", "short-done"])
+def test_internal_pending_prefix_does_not_cross_misplaced_opening_metadata(steps, scores, done):
+    start, text, finish = text_frames()
+    start["choices"][0]["delta"]["internal_content"] = [{"token_ids": [319], "logprobs": [-9999.0]}]
+    text["choices"][0]["internal_content"] = [{"token_ids": [721, 864, 934][:len(scores)], "logprobs": scores}]
+    frames = [start, text, finish] if done else [start, text]
+    status, problems = verdict(steps["streaming.internal_content"][0], frames, done=done)
+    assert status == "failed"
+    assert [(p["code"], p["path"]) for p in problems if p["code"] != "response_incomplete"] == [
+        ("stream_internal_content_position", ["response", "chunks", 0, "choices", 0, "delta", "internal_content"]),
+    ]
+    assert {p["actual"]["code"] for p in problems if p["code"] == "response_incomplete"} == (
+        set() if done else {"stream_finish_count_invalid", "stream_done_missing"}
+    )
+
+
+def test_internal_placement_gap_keeps_independent_score_range_errors(steps):
+    start, text, finish = text_frames()
+    opening = start["choices"][0]
+    opening["delta"]["internal_content"] = [{"token_ids": [519], "logprobs": [-9999.0]}]
+    opening["internal_content"] = [{"token_ids": [628, 632], "logprobs": [-9999.0, -0.375]}]
+    text["choices"][0]["internal_content"] = [{"token_ids": [701, 827], "logprobs": [-0.75, 0.625]}]
+    status, problems = verdict(steps["streaming.internal_content"][0], [start, text, finish])
+    assert status == "failed"
+    assert [(p["code"], p["path"]) for p in problems] == [
+        ("stream_internal_content_position", ["response", "chunks", 0, "choices", 0, "delta", "internal_content"]),
+        ("stream_internal_logprobs_invalid", ["response", "chunks", 1, "choices", 0, "internal_content", 0, "logprobs", 1]),
+    ]
+    assert problems[-1]["actual"] == 0.625
+
+
+def test_internal_placement_gap_keeps_pending_score_failure_before_it(steps):
+    frames = selected_score_frames(0)
+    frames[1]["choices"][0]["internal_content"][0]["logprobs"][0] = -0.375
+    frames[2]["choices"][0]["delta"]["internal_content"] = [{"token_ids": [419], "logprobs": [-9999.0]}]
+    status, problems = verdict(steps["streaming.internal_content"][0], frames)
+    assert status == "failed"
+    assert [(p["code"], p["path"]) for p in problems] == [
+        ("stream_internal_pending_logprob_invalid", ["response", "chunks", 1, "choices", 0, "internal_content", 0, "logprobs", 0]),
+        ("stream_internal_content_position", ["response", "chunks", 2, "choices", 0, "delta", "internal_content"]),
+    ]
+
+
 def logprob_frames():
     start, _, finish = text_frames()
     text = frame({"content": "é"})

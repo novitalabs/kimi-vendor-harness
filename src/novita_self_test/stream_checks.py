@@ -39,6 +39,8 @@ def _internal_content(choices, channels, complete, add):
         if "internal_content" in delta:
             add("stream_internal_content_position", "internal_content belongs on the choice, not the delta",
                 path=[*path, "delta", "internal_content"])
+            # Ignoring misplaced metadata leaves a gap in the ordered prefix.
+            prefix_aligned = False
         entries = choice.get("internal_content")
         if not increments and entries is None:
             continue
