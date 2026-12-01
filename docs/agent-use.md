@@ -150,7 +150,9 @@ Use `gate_summary` only for selected required gate coverage. Overall invalid/
 incomplete/diagnostic results remain visible and cannot be overridden by that
 subset. Evidence `request_sent: false` is a skipped binding template, not traffic.
 Known protocol errors stay failed even if generation truncates; incomplete-only
-output is not a capability failure or success.
+output is not a capability failure or success. `stream_scenario_unobserved`
+means a selected stream probe did not produce the behavior needed to judge it.
+It yields `inconclusive` unless an assertion already failed.
 
 ### Required decisions
 

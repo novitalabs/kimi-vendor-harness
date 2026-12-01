@@ -17,7 +17,7 @@ class PreparedStep(NamedTuple):
     case: dict
     repeat: int
     group: int
-    index: int
+    step_index: int
     mode: str
     step: dict
     request: dict
@@ -33,7 +33,7 @@ def token_parameter() -> str:
 
 def materialize_step(step: dict, case: dict, service: ServiceAccess, mode: str, root: Path) -> dict:
     request = read_request(step, root)
-    validate_step(step, request)
+    validate_step(step, request, mode=mode)
     if "message_slice" in step:
         request["messages"] = request.get("messages", [])[:step["message_slice"]]
     request["model"] = service.served_model
@@ -48,7 +48,8 @@ def materialize_step(step: dict, case: dict, service: ServiceAccess, mode: str, 
             request["thinking"] = {"type": "enabled", "keep": "all", "effort": effort} if enabled else {"type": "disabled"}
     request["stream"] = mode == "stream"
     if request["stream"]:
-        request["stream_options"] = {**request.get("stream_options", {}), "include_usage": True}
+        # An explicit object owns the wire options, including deliberate omission.
+        request.setdefault("stream_options", {"include_usage": True})
     return request
 
 

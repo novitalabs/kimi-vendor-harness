@@ -14,15 +14,25 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+
 from .case_catalog import iter_case_steps
-from .config import ConfigError, ServiceAccess, canonical_hash, redact, results_root, strict_json, workspace_root
+from .config import (
+    ConfigError,
+    ServiceAccess,
+    canonical_hash,
+    redact,
+    results_root,
+    strict_json,
+    workspace_root,
+)
 from .contracts import issue, oracle_validator, validate_contract
-from .target_contract import gate_summary
-from .scenario_binding import bind_request
+from .execution_plan import verify_plan
 from .report_comparison import scenario_identity
 from .request_preparation import MAX_RESPONSE_BYTES, prepare_steps, token_parameter
+from .scenario_binding import bind_request
+from .stream_checks import check_stream
+from .target_contract import gate_summary
 from .wire_issue import WireIssue
-from .execution_plan import verify_plan
 
 MARKERS = ("<|open|>", "<|close|>", "<|sep|>", "<|end_of_msg|>")
 FINISH_REASONS = {"stop", "length", "tool_calls", "content_filter"}
@@ -230,6 +240,8 @@ def parse_reply(status: int, text: str, *, stream: bool, headers: dict[str, str]
                 if choice.get("finish_reason") is not None:
                     finish_count += 1
                     reply.finish_reason = _text(choice["finish_reason"], "finish_reason", reply.errors) or None
+                    if choice["finish_reason"] == "":
+                        reply.errors.append(WireIssue("stream_finish_reason_empty", "terminal finish_reason cannot be empty"))
                     if delta:
                         reply.errors.append(WireIssue("stream_finish_delta_invalid", "finish delta must be empty"))
                 for call in _list(delta.get("tool_calls"), "tool_calls", optional=True):
@@ -273,7 +285,8 @@ def parse_reply(status: int, text: str, *, stream: bool, headers: dict[str, str]
     return reply
 
 
-def assert_reply(reply: Reply, expect: dict[str, Any], previous: list[Reply]) -> list[dict[str, Any]]:
+def assert_reply(reply: Reply, expect: dict[str, Any], previous: list[Reply], *,
+                 request: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     problems = [issue("response_incomplete" if error.category == "incomplete" else "response_invalid", error.message,
                       actual={"code": error.code, "category": error.category}, path=["response", "errors", index])
                 for index, error in enumerate(reply.errors)]
@@ -298,6 +311,12 @@ def assert_reply(reply: Reply, expect: dict[str, Any], previous: list[Reply]) ->
     uncertain = reply.finish_reason is None or (reply.finish_reason == "length" and not expect.get("allow_truncation")) or (reply.finish_reason == "content_filter" and expect.get("finish_reason") != "content_filter")
     if reply.finish_reason == "content_filter" and expect.get("finish_reason") != "content_filter":
         add("generation_filtered", "generation was filtered; task contract is inconclusive")
+    stream_checks = expect.get("stream_checks")
+    if stream_checks:
+        if request is None or request.get("stream") is not True:
+            raise ValueError("stream checks require the actual streaming request")
+        problems.extend(check_stream(reply.chunks, reply.calls, request, stream_checks,
+                                     complete=not uncertain and not reply.incomplete, done=reply.done))
     if expect.get("no_marker_leak") and any(marker in reply.content for marker in MARKERS):
         add("marker_leaked", "structural marker leaked into content")
     if expect.get("reasoning") is False and reply.reasoning:
@@ -308,7 +327,7 @@ def assert_reply(reply: Reply, expect: dict[str, Any], previous: list[Reply]) ->
         if "tool_names" in expect and call.get("name") not in expect["tool_names"]:
             add("tool_name_undeclared", "undeclared/unexpected tool", expect["tool_names"], call.get("name"), ["calls", index, "name"])
     # Preserve already observable wire failures; don't judge unfinished JSON/turns.
-    if uncertain:
+    if uncertain or (stream_checks and reply.incomplete):
         return problems
     if expect.get("finish_reason") and reply.finish_reason != expect["finish_reason"]:
         add("finish_reason_mismatch", "finish reason differs", expect["finish_reason"], reply.finish_reason)
@@ -458,7 +477,9 @@ def _outcome(reply: Reply, expect: dict[str, Any], problems: list[dict[str, Any]
             return "failed", failure
         return "execution_invalid", failure
     uncertain = reply.incomplete or (reply.finish_reason == "length" and not expect.get("allow_truncation") and expect.get("finish_reason") != "length") or (reply.finish_reason == "content_filter" and expect.get("finish_reason") != "content_filter")
-    if uncertain and not any(problem["code"] not in {"response_incomplete", "output_truncated", "generation_filtered"} for problem in problems):
+    missing_witness = any(problem["code"] == "stream_scenario_unobserved" for problem in problems)
+    incomplete_codes = {"response_incomplete", "output_truncated", "generation_filtered", "stream_scenario_unobserved"}
+    if (uncertain or missing_witness) and all(problem["code"] in incomplete_codes for problem in problems):
         return "inconclusive", None
     return ("failed" if problems else "passed"), None
 
@@ -496,7 +517,9 @@ def run_plan(plan: dict[str, Any], service: ServiceAccess, *, max_requests: int,
     credential = service.credential()
 
     def save(name: str, value: Any) -> None:
-        (directory / name).write_text(json.dumps(redact(value, credential), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        # Preserve escaped surrogate evidence without failing to write the report.
+        (directory / name).write_text(json.dumps(redact(value, credential), ensure_ascii=False, indent=2) + "\n",
+                                      encoding="utf-8", errors="backslashreplace")
 
     save("plan.json", plan)
     save("service-access.json", service.public_dict())
@@ -511,7 +534,7 @@ def run_plan(plan: dict[str, Any], service: ServiceAccess, *, max_requests: int,
     sent_requests: dict[tuple[str, int, int], list[dict]] = {}
     outcomes: dict[tuple[str, int, int], list[str]] = {}
     for unit in prepared:
-        case, repeat, group, index = unit.case, unit.repeat, unit.group, unit.index
+        case, repeat, group, index = unit.case, unit.repeat, unit.group, unit.step_index
         mode, step, request, expect = unit.mode, unit.step, unit.request, unit.expect
         result = {"id": case["id"], "capability": case["capability"], "repeat": repeat,
                   "group": group, "mode": mode, "step": index, "problems": [], "likely_components": case["likely_components"],
@@ -539,7 +562,7 @@ def run_plan(plan: dict[str, Any], service: ServiceAccess, *, max_requests: int,
             actual_requests += 1
             request_sent = True
             reply = client.call(request)
-            problems = assert_reply(reply, expect, history)
+            problems = assert_reply(reply, expect, history, request=request)
             status, failure = _outcome(reply, expect, problems)
             if status == "passed" and case.get("role") == "observation":
                 status = "observed"

@@ -4,7 +4,35 @@ from __future__ import annotations
 from .config import ConfigError
 
 
-def validate_step(step: dict, request: dict) -> None:
+def _validate_stream_checks(expect: dict, request: dict, mode: str) -> None:
+    checks = expect.get("stream_checks")
+    if not checks:
+        return
+    if mode != "stream" or expect["status"] != 200:
+        raise ConfigError("case_invalid", "stream_checks require a successful stream step", path=["expect", "stream_checks"])
+    options = request.get("stream_options", {"include_usage": True})
+    if not isinstance(options, dict):
+        raise ConfigError("case_invalid", "stream_options must be an object", path=["request", "stream_options"])
+    if "internal_content" in checks and options.get("include_internal_content") is not True:
+        raise ConfigError("case_invalid", "internal_content checks require include_internal_content=true", path=["request", "stream_options"])
+    if "include_usage" in options and type(options["include_usage"]) is not bool:
+        raise ConfigError("case_invalid", "include_usage must be a boolean", path=["request", "stream_options", "include_usage"])
+    if checks.get("no_usage_summary") and (options.get("include_usage") is True or checks.get("usage")):
+        raise ConfigError("case_invalid", "no_usage_summary must run without requested usage and separately from usage checks", path=["expect", "stream_checks"])
+    if checks.get("logprobs"):
+        if "logprobs" in request and type(request["logprobs"]) is not bool:
+            raise ConfigError("case_invalid", "logprobs must be a boolean", path=["request", "logprobs"])
+        if "top_logprobs" in request:
+            count = request["top_logprobs"]
+            if request.get("logprobs") is not True or type(count) is not int or not 0 <= count <= 20:
+                raise ConfigError("case_invalid", "top_logprobs requires logprobs=true and an integer count from 0 to 20", path=["request", "top_logprobs"])
+    needs_tools = (any(key in checks for key in ("no_content_after_tools", "tool_argument_streaming", "tool_history"))
+                   or "tool_calls" in checks.get("internal_content", []))
+    if needs_tools and request.get("tool_choice") != "required":
+        raise ConfigError("case_invalid", "selected stream checks need required tool calls", path=["request", "tool_choice"])
+
+
+def validate_step(step: dict, request: dict, *, mode: str | None = None) -> None:
     if "thinking" in step and any(key in request for key in ("thinking", "reasoning_effort")):
         raise ConfigError("case_invalid", "canonical thinking cannot be combined with raw fields", path=["thinking"])
     if step.get("thinking") is True and not step.get("effort"):
@@ -12,6 +40,8 @@ def validate_step(step: dict, request: dict) -> None:
     if "effort" in step and (not step.get("thinking") or step["effort"] == "none"):
         raise ConfigError("case_invalid", "effort requires thinking=true and a non-none effort", path=["effort"])
     expect = step.get("expect", {"status": 200})
+    if mode is not None:
+        _validate_stream_checks(expect, request, mode)
     if expect["status"] != 200:
         return  # Preserve raw malformed/alias rejection probes.
     choice = request.get("tool_choice")

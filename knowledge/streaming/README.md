@@ -11,6 +11,29 @@ A finish frame and [DONE] are distinct. Missing finish or DONE is incomplete,
 not a default `stop`. Usage may be top-level or choice-level per the selected
 contract. Different choices must not be merged into choice zero.
 
+## Select focused regressions
+
+`kimi-harness plan --select tag:stream-p0 --format catalog` lists the selected
+wire checks for token metadata, usage positions, and tool IDs with history.
+Use `tag:stream-p1` for opening-frame keys, requested token alternatives,
+incremental arguments, or content after tool calls; use `tag:stream-p2` for
+unrequested usage summaries. These tags cover only the focused cases, not
+all checks of that priority. P1 and P2 diagnostics are separate from the
+required case summary. No priority flag or extra runner is needed.
+
+The harness still requests a usage summary by default. An explicit
+`stream_options` object is sent as authored, including an empty object or
+`include_usage: false`. Cases that check usage placement read the finish
+and summary separately, before either can hide a missing or malformed field.
+
+A successful internal-content check proves wire shape and positional alignment
+of the two arrays, not checkpoint token identity, the generation prefix, or
+selected-logprob values. The top-alternative check uses a text-only request.
+Tool incrementality is measured in distinct SSE frames, not HTTP writes or
+latency. Too-short arguments or missing separate tool-call starts in the
+between-calls probe are inconclusive, not passes. Observed malformed frames
+still fail.
+
 Parser vectors exercise arbitrary chunk boundaries and malformed calls, but
 cannot prove real endpoint traffic. Text vectors cannot establish token-id
 identity; literal-marker versus special-id behavior requires a token-aware

@@ -1,4 +1,5 @@
 """Discover endpoint cases once, validate their contracts, and build bounded plans."""
+
 from __future__ import annotations
 
 import copy
@@ -13,10 +14,17 @@ import yaml
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
-from .config import ConfigError, canonical_hash, find_secret, safe_path, strict_json, workspace_root
-from .target_contract import applicability
 from .case_semantics import validate_role, validate_step
+from .config import (
+    ConfigError,
+    canonical_hash,
+    find_secret,
+    safe_path,
+    strict_json,
+    workspace_root,
+)
 from .contracts import issue
+from .target_contract import applicability
 
 
 def read_yaml(path: Path) -> dict[str, Any]:
@@ -96,7 +104,8 @@ def _validate_case(case: dict, path: Path, root: Path, sources: dict) -> None:
                 raise ConfigError("case_invalid", "messages must be nonempty", path=["request", "messages"])
             if any(key in request for key in ("model", "stream", "max_tokens", "max_completion_tokens")):
                 raise ConfigError("case_invalid", "model/stream/token cap belong to the runner", path=["request"])
-            validate_step(step, request)
+            for mode in [step["mode"]] if "mode" in step else case["modes"]:
+                validate_step(step, request, mode=mode)
             expect = step["expect"]
             if "continue_from" in step:
                 binding = step["continue_from"]
@@ -275,7 +284,7 @@ def request_features(request: dict[str, Any]) -> set[str]:
         required.add(f"tool_call.choice.{choice}")
     elif isinstance(choice, dict):
         required.add("tool_call.choice.named")
-    dynamic_tools = [message.get("tools") for message in request.get("messages", []) if isinstance(message, dict) and message.get("tools")]
+    dynamic_tools = [message["tools"] for message in request.get("messages", []) if isinstance(message, dict) and message.get("tools")]
     if dynamic_tools:
         required.add("tool_call.dynamic_tools")
         if any(tool.get("function", {}).get("parameters") for tools in dynamic_tools for tool in tools if isinstance(tool, dict)):
@@ -312,7 +321,7 @@ def build_plan(cases: list[dict[str, Any]], *, model: str, repeat: int = 1,
         efforts: set[str] = set()
         for _, _, _, mode, step in iter_case_steps(case, 1):
             request = read_request(step, root)
-            validate_step(step, request)
+            validate_step(step, request, mode=mode)
             if mode == "stream":
                 required.add("streaming")
             # A rejection probe must still run when the malformed feature is not supported.

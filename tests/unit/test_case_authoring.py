@@ -131,6 +131,25 @@ def test_template_has_one_valid_source_case_and_no_execution_metadata():
     assert "file" not in template and template["steps"][0]["thinking"] is False
 
 
+@pytest.mark.parametrize(("case_id", "change", "path"), [
+    ("streaming.first_frame", {"mode": "nonstream"}, ["expect", "stream_checks"]),
+    ("streaming.first_frame", {"expect": {"status": 400, "stream_checks": {"first_frame": True}}}, ["expect", "stream_checks"]),
+    ("streaming.internal_content", {"request": {"messages": [{"role": "user", "content": "test"}]}}, ["request", "stream_options"]),
+    ("streaming.logprobs", {"request": {"messages": [{"role": "user", "content": "test"}], "logprobs": True, "top_logprobs": 21}}, ["request", "top_logprobs"]),
+    ("streaming.no_content_after_tools", {"request": {"messages": [{"role": "user", "content": "test"}]}}, ["request", "tool_choice"]),
+])
+def test_stream_check_mismatches_are_author_errors(checkout, case_id, change, path):
+    file = "capabilities/streaming/cases.jsonl"
+    case = next(case for case in load_cases(checkout) if case["id"] == case_id)
+    case["steps"][0].update(change)
+    for field in ("file", "line", "request_budget"):
+        del case[field]
+    (checkout / file).write_text(json.dumps(case) + "\n")
+    report = lint_cases(files=[file], root=checkout)
+    assert report["status"] == "failed"
+    assert report["problems"][0]["path"] == [file, 1, "steps", 0, *path]
+
+
 def test_committed_cases_remain_semantically_consistent():
-    assert len(load_cases()) == 59
+    assert len(load_cases()) == 67
     assert lint_cases()["status"] == "passed"

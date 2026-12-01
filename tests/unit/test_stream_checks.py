@@ -1,0 +1,293 @@
+"""Synthetic wire fixtures for scoped stream checks; no transport or model calls."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pytest
+
+from novita_self_test.capability_runtime import _outcome, assert_reply, parse_reply
+from novita_self_test.case_catalog import load_cases, read_request
+from novita_self_test.config import workspace_root
+
+
+@pytest.fixture(scope="module")
+def steps():
+    return {case["id"]: case["steps"] for case in load_cases() if "stream_checks" in case["steps"][0]["expect"]}
+
+
+def frame(delta, finish=None, **fields) -> dict[str, Any]:
+    return {"choices": [{"index": 0, "delta": delta, "finish_reason": finish, **fields}]}
+
+
+def text_frames():
+    return [frame({"role": "assistant", "content": None}), frame({"content": "Focaccia"}), frame({}, "stop")]
+
+
+def tool_frame(index, name, call_id):
+    return frame({"tool_calls": [{"index": index, "id": call_id, "type": "function",
+                                   "function": {"name": name, "arguments": ""}}]})
+
+
+def args_frame(index, value):
+    return frame({"tool_calls": [{"index": index, "function": {"arguments": value}}]})
+
+
+def tool_frames(index=0, name="lookup_route", call_id="opaque-a"):
+    return [tool_frame(index, name, call_id), args_frame(index, '{"route":'), args_frame(index, '"T3"}')]
+
+
+def check(step, frames, *, done=True):
+    request = {**read_request(step, workspace_root()), "stream": True}
+    expect = {**step["expect"]}
+    if request.get("tool_choice") == "required":
+        expect["tools"] = "required"
+    raw = "".join("data: " + json.dumps({"id": "synthetic", "model": "local", "object": "chat.completion.chunk",
+                                           "created": 0, **chunk}) + "\n\n" for chunk in frames)
+    reply = parse_reply(200, raw + ("data: [DONE]\n\n" if done else ""), stream=True)
+    problems = assert_reply(reply, expect, [], request=request)
+    return _outcome(reply, expect, problems)[0], {problem["code"] for problem in problems}
+
+
+@pytest.mark.parametrize(("delta", "code"), [
+    ({}, "stream_first_content"), ({"content": "early"}, "stream_first_content"),
+    ({"content": "", "tool_calls": None}, "stream_first_tool_calls"),
+    ({"content": None, "tool_calls": []}, "stream_first_tool_calls"),
+    ({"content": ""}, None), ({"content": None}, None),
+])
+def test_first_frame_checks_key_presence_independently(steps, delta, code):
+    frames = [frame({"role": "assistant", **delta}), *tool_frames(name="fetch_entry"), frame({}, "tool_calls")]
+    assert check(steps["streaming.first_frame"][0], frames) == (("failed", {code}) if code else ("passed", set()))
+
+
+def test_first_frame_rejects_actual_tool_header(steps):
+    frames = tool_frames(name="fetch_entry") + [frame({}, "tool_calls")]
+    frames[0]["choices"][0]["delta"].update(role="assistant", content="")
+    assert check(steps["streaming.first_frame"][0], frames) == ("failed", {"stream_first_tool_calls"})
+
+
+@pytest.mark.parametrize("where", ["within", "between", "after"])
+@pytest.mark.parametrize("content", ["", "extra text", None])
+def test_independent_content_after_tools_fails(steps, where, content):
+    first, second = tool_frames(), tool_frames(index=1, call_id="opaque-b")
+    frames = [*text_frames()[:2], *first, *second, frame({}, "tool_calls")]
+    offset = {"within": 3, "between": 5, "after": 8}[where]
+    frames.insert(offset, frame({"content": content}))
+    assert check(steps["streaming.no_content_after_tools"][0], frames) == ("failed", {"stream_content_after_tools"})
+
+
+def test_two_tools_allow_prior_content_and_empty_content_with_a_tool(steps):
+    first, second = tool_frames(), tool_frames(index=1, call_id="opaque-b")
+    second[0]["choices"][0]["delta"]["content"] = ""
+    frames = [*text_frames()[:2], *first, *second, frame({}, "tool_calls")]
+    assert check(steps["streaming.no_content_after_tools"][0], frames) == ("passed", set())
+
+
+def test_opening_probe_and_tool_phase_probe_do_not_enable_each_other(steps):
+    opening = frame({"role": "assistant", "content": "", "tool_calls": None})
+    body = [*tool_frames(), *tool_frames(index=1, call_id="opaque-b")]
+    finish = frame({}, "tool_calls")
+    assert check(steps["streaming.no_content_after_tools"][0], [opening, *body, finish]) == ("passed", set())
+    assert check(steps["streaming.first_frame"][0], [text_frames()[0], *body, frame({"content": ""}), finish]) == ("passed", set())
+
+
+def test_two_tool_probe_does_not_pass_without_tools(steps):
+    step = steps["streaming.no_content_after_tools"][0]
+    assert check(step, text_frames()) == ("failed", {"tool_call_missing"})
+    frames = [text_frames()[0], *tool_frames(), frame({}, "tool_calls")]
+    assert check(step, frames) == ("inconclusive", {"stream_scenario_unobserved"})
+    frames.insert(-1, frame({"content": ""}))  # Directly observed fault beats missing scenario evidence.
+    assert check(step, frames, done=False) == ("failed", {"response_incomplete", "stream_content_after_tools"})
+
+
+def test_two_tools_start_in_distinct_frames_to_test_the_gap(steps):
+    first, second = tool_frames(), tool_frames(index=1, call_id="opaque-b")
+    first[0]["choices"][0]["delta"]["tool_calls"].extend(second[0]["choices"][0]["delta"]["tool_calls"])
+    frames = [text_frames()[0], *first, *second[1:], frame({}, "tool_calls")]
+    assert check(steps["streaming.no_content_after_tools"][0], frames) == ("inconclusive", {"stream_scenario_unobserved"})
+
+
+@pytest.mark.parametrize("shape", ["split", "buffered", "same_frame", "short", "no_tool"])
+def test_argument_incrementality_counts_distinct_nonempty_frames(steps, shape):
+    start, finish = text_frames()[0], frame({}, "tool_calls")
+    step = steps["streaming.tool_argument_fragments"][0]
+    if shape == "no_tool":
+        assert check(step, text_frames()) == ("failed", {"tool_call_missing"})
+        return
+    body = json.dumps({"label": "local sample " * (2 if shape == "short" else 40)})
+    frames = [start, tool_frame(0, "draft_label", "sample"), args_frame(0, "")]
+    segments = [args_frame(0, body[:60]), args_frame(0, body[60:])]
+    if shape == "same_frame":
+        segments[0]["choices"][0]["delta"]["tool_calls"].extend(segments.pop()["choices"][0]["delta"]["tool_calls"])
+    frames.extend([args_frame(0, body)] if shape in {"buffered", "short"} else segments)
+    want = ("passed", set()) if shape == "split" else ("inconclusive", {"stream_scenario_unobserved"}) if shape == "short" else ("failed", {"stream_tool_arguments_buffered"})
+    assert check(step, [*frames, finish]) == want
+
+
+@pytest.mark.parametrize("step_index", [0, 1, 2], ids=["text", "reasoning", "tool"])
+def test_internal_content_is_required_on_each_substantive_delta(steps, step_index):
+    start, text, finish = text_frames()
+    entries = [{"token_ids": [11, 53], "logprobs": [-1, -0.5]}, {"token_ids": [75], "logprobs": [-0.25]}]
+    increments = [text] if step_index == 0 else [frame({"reasoning_content": "compare"}), text] if step_index == 1 else tool_frames()
+    if step_index == 2:
+        finish = frame({}, "tool_calls")
+    for chunk in increments:
+        chunk["choices"][0]["internal_content"] = entries
+    step = steps["streaming.internal_content"][step_index]
+    frames = [start, *increments, finish]
+    assert check(step, frames) == ("passed", set())
+    for chunk in increments:
+        choice = chunk["choices"][0]
+        del choice["internal_content"]
+        assert check(step, frames) == ("failed", {"stream_internal_content_invalid"})
+        choice["internal_content"] = entries
+
+
+@pytest.mark.parametrize(("entry", "code"), [
+    ({"token_id": [11], "logprobs": [-1]}, "stream_internal_token_ids_invalid"),
+    ({"token_ids": [11], "token_id": [11], "logprobs": [-1]}, "stream_internal_token_ids_invalid"),
+    ({"token_ids": []}, "stream_internal_token_ids_invalid"),
+    ({"token_ids": [True]}, "stream_internal_token_ids_invalid"),
+    ({"token_ids": [-1]}, "stream_internal_token_ids_invalid"),
+    ({"token_ids": [1.25]}, "stream_internal_token_ids_invalid"),
+    ({"token_ids": [11]}, "stream_internal_logprobs_invalid"),
+    ({"token_ids": [11, 12], "logprobs": [-1]}, "stream_internal_logprobs_invalid"),
+    ({"token_ids": [11], "logprobs": [None]}, "stream_internal_logprobs_invalid"),
+    ({"token_ids": [11], "logprobs": [False]}, "stream_internal_logprobs_invalid"),
+])
+def test_internal_content_requires_aligned_selected_logprobs(steps, entry, code):
+    frames = text_frames()
+    frames[1]["choices"][0]["internal_content"] = [entry]
+    assert check(steps["streaming.internal_content"][0], frames) == ("failed", {code})
+
+
+def test_internal_content_rejects_delta_placement_and_no_witness(steps):
+    start, text, finish = text_frames()
+    text["choices"][0]["delta"]["internal_content"] = [{"token_ids": [11], "logprobs": [-1]}]
+    step = steps["streaming.internal_content"][0]
+    assert check(step, [start, text, finish]) == ("failed", {"stream_internal_content_invalid", "stream_internal_content_position"})
+    start["choices"][0]["internal_content"] = [{"token_ids": [11], "logprobs": [-1]}]
+    assert check(step, [start, finish]) == ("inconclusive", {"stream_scenario_unobserved"})
+    assert check(steps["streaming.internal_content"][2], [start, finish]) == ("failed", {"tool_call_missing", "stream_scenario_unobserved"})
+
+
+def logprob_frames():
+    start, _, finish = text_frames()
+    text = frame({"content": "é"})
+    entry = {"token": "é", "logprob": -0.5, "bytes": [195, 169], "top_logprobs": [
+        {"token": chr(97 + index), "logprob": None, "bytes": None} for index in range(20)
+    ]}
+    text["choices"][0]["logprobs"] = {"content": [entry]}
+    finish["choices"][0]["logprobs"] = {"content": []}
+    return [start, text, finish], entry
+
+
+@pytest.mark.parametrize(("fault", "code"), [
+    ("ok", None), ("opening", "stream_logprobs_unexpected"), ("finish", "stream_logprobs_invalid"),
+    ("content", "stream_logprobs_invalid"), ("empty", "stream_logprobs_invalid"),
+    ("five", "stream_top_logprobs_invalid"), ("top_missing", "stream_top_logprobs_invalid"),
+    ("missing_bytes", "stream_logprob_entry_invalid"), ("missing_logprob", "stream_logprob_entry_invalid"),
+    ("wrong_bytes", "stream_logprob_entry_invalid"), ("out_of_range", "stream_logprob_entry_invalid"),
+    ("candidate_missing_bytes", "stream_logprob_entry_invalid"), ("candidate_bool", "stream_logprob_entry_invalid"),
+    ("candidate_wrong_bytes", "stream_logprob_entry_invalid"),
+])
+def test_public_logprobs_require_twenty_and_per_frame_structure(steps, fault, code):
+    frames, entry = logprob_frames()
+    if fault == "opening":
+        frames[0]["choices"][0]["logprobs"] = None
+    elif fault == "finish":
+        del frames[-1]["choices"][0]["logprobs"]
+    elif fault == "content":
+        # Valid logprobs elsewhere must not mask a missing frame.
+        frames.insert(1, frame({"content": "missing"}))
+    elif fault == "empty":
+        frames[1]["choices"][0]["logprobs"]["content"] = []
+    elif fault == "five":
+        del entry["top_logprobs"][5:]
+    elif fault == "top_missing":
+        del entry["top_logprobs"]
+    elif fault == "missing_bytes":
+        del entry["bytes"]
+    elif fault == "missing_logprob":
+        del entry["logprob"]
+    elif fault == "wrong_bytes":
+        entry["bytes"] = [120]
+    elif fault == "out_of_range":
+        entry["bytes"] = [256]
+    elif fault == "candidate_missing_bytes":
+        del entry["top_logprobs"][19]["bytes"]
+    elif fault == "candidate_bool":
+        entry["top_logprobs"][19]["logprob"] = True
+    elif fault == "candidate_wrong_bytes":
+        entry["top_logprobs"][19]["bytes"] = [98]
+    assert check(steps["streaming.logprobs"][0], frames) == (("failed", {code}) if code else ("passed", set()))
+
+
+def test_public_logprobs_negative_control_and_missing_text(steps):
+    requested, plain = steps["streaming.logprobs"]
+    frames, _ = logprob_frames()
+    assert check(requested, [frames[0], frames[-1]]) == ("inconclusive", {"stream_scenario_unobserved"})
+    assert check(plain, text_frames()) == ("passed", set())
+    assert check(plain, frames) == ("failed", {"stream_logprobs_unexpected"})
+    frames = text_frames()
+    frames[1]["choices"][0]["delta"]["logprobs"] = None
+    frames[2]["logprobs"] = None
+    assert check(plain, frames) == ("failed", {"stream_logprobs_position"})
+
+
+def usage():
+    return {"prompt_tokens": 4, "completion_tokens": 2, "total_tokens": 6,
+            "prompt_tokens_details": {"cached_tokens": 0}, "completion_tokens_details": {"reasoning_tokens": 0}}
+
+
+def test_usage_positions_are_checked_separately_before_aggregation(steps):
+    enabled, disabled = steps["usage.stream_positions"]
+    frames = text_frames()
+    summary = {"choices": [], "usage": usage()}
+    frames[-1]["choices"][0]["usage"] = usage()
+    assert check(enabled, [*frames, summary]) == ("passed", set())
+    assert check(enabled, frames) == ("failed", {"stream_usage_summary_missing"})
+    frames[-1]["choices"][0]["finish_reason"] = "length"
+    assert check(enabled, frames) == ("failed", {"output_truncated", "stream_usage_summary_missing"})
+    frames[-1]["choices"][0]["finish_reason"] = "stop"
+    assert check(enabled, frames, done=False) == ("inconclusive", {"response_incomplete"})
+    assert check(disabled, frames) == ("passed", set())
+    # An unrequested otherwise well-shaped summary is advisory, not a P0 failure.
+    assert check(disabled, [*frames, summary]) == ("passed", set())
+    for step in steps["usage.stream_summary_default"]:
+        assert check(step, frames) == ("passed", set())
+        assert check(step, [*frames, summary]) == ("failed", {"stream_usage_summary_unrequested"})
+    frames[-1]["usage"] = usage()
+    assert check(enabled, [*frames, summary]) == ("failed", {"stream_usage_position"})
+    del frames[-1]["usage"]
+    del frames[-1]["choices"][0]["usage"]
+    assert check(enabled, [*frames, summary]) == ("failed", {"stream_finish_usage_missing"})
+
+
+@pytest.mark.parametrize("location", ["intermediate", "finish", "summary"])
+def test_usage_counter_types_are_checked_in_every_observed_position(steps, location):
+    frames = text_frames()
+    frames[-1]["choices"][0]["usage"] = usage()
+    frames.append({"choices": [], "usage": usage()})
+    position = {"intermediate": frames[1]["choices"][0], "finish": frames[-2]["choices"][0], "summary": frames[-1]}[location]
+    position["usage"] = usage()
+    position["usage"]["prompt_tokens_details"]["cached_tokens"] = False
+    assert check(steps["usage.stream_positions"][0], frames) == ("failed", {"stream_usage_invalid"})
+
+
+@pytest.mark.parametrize(("indices", "call_id", "code"), [
+    ([0], "lookup_bay_9", None), ([0], "arbitrary-key", None),
+    ([0], "lookup_bay_2", "stream_tool_id_suffix"), ([0], "lookup_time_8", "stream_tool_id_reused"),
+    ([1], "arbitrary-key", "stream_tool_index_order"), ([0, 2], "arbitrary-key", "stream_tool_index_order"),
+    ([0, 1, 0], "arbitrary-key", "stream_tool_index_order"),
+])
+def test_history_uses_largest_cross_name_suffix_and_response_local_call_indices(steps, indices, call_id, code):
+    start = text_frames()[0]
+    calls = tool_frames(indices[0], "lookup_bay", call_id)
+    if len(indices) > 1:
+        calls.extend(tool_frames(indices[1], "lookup_bay", "another-key"))
+    if len(indices) > 2:
+        calls.append(args_frame(indices[-1], " "))
+    frames = [start, *calls, frame({}, "tool_calls")]
+    assert check(steps["conversation_state.stream_tool_ids"][0], frames) == (("failed", {code}) if code else ("passed", set()))
