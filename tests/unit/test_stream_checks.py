@@ -173,21 +173,31 @@ def test_argument_fragment_counts_whitespace_inside_strings_across_escape_bounda
     state = (False, False)
     payload = []
     for text in fragments:
-        state, has_payload = _argument_fragment(text, state)
-        payload.append(has_payload)
-    assert payload == [True, True, True, True, False]
+        state, payload_chars = _argument_fragment(text, state)
+        payload.append(payload_chars)
+    assert payload == [18, 1, 2, 3, 0]
     assert state == (False, False)
 
 
-def test_argument_increments_preserve_whitespace_in_json_values(steps):
-    label = 'A linen panel contains "woven" marks. ' * 10 + '  finished'
+@pytest.mark.parametrize(("offset", "want"), [
+    (0, ("passed", set())), (-1, ("inconclusive", {"stream_scenario_unobserved"})),
+], ids=["at-payload-floor", "below-payload-floor"])
+def test_argument_increments_preserve_whitespace_in_json_values(steps, offset, want):
     original = steps["streaming.tool_argument_fragments"][0]
+    floor = original["expect"]["stream_checks"]["tool_argument_streaming"]
+    text = 'An etched "stripe"'
+    compact = json.dumps({"label": text}, separators=(",", ":"))
+    spaces = " " * (floor + offset - len(compact))
+    label = text + spaces
     step = {**original, "expect": {**original["expect"], "arguments_schema": {"const": {"label": label}}}}
-    arguments = json.dumps({"label": label})
-    prefix, suffix = arguments.split("   finished")
+    arguments = json.dumps({"label": label}, separators=(",", ":"))
+    assert len(arguments) == floor + offset
+    prefix, suffix = arguments.split(spaces)
+    escape_boundary = prefix.index('\\"') + 1
+    parts = (" \t" + prefix[:escape_boundary], prefix[escape_boundary:], spaces, suffix + "\r\n")
     frames = [text_frames()[0], tool_frame(0, "draft_label", "sample"),
-              args_frame(0, prefix), args_frame(0, "   "), args_frame(0, "finished" + suffix), frame({}, "tool_calls")]
-    assert check(step, frames) == ("passed", set())
+              *(args_frame(0, part) for part in parts), frame({}, "tool_calls")]
+    assert check(step, frames) == want
 
 
 def test_finalized_schema_failure_is_preserved_without_done(steps):

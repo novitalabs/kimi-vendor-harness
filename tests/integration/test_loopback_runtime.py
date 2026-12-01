@@ -205,6 +205,10 @@ def test_http_stream_lifecycle(endpoint, fault):
     ("buffered", "tool_calls", False, 1, {"stream_done_missing"}, "stream_tool_arguments_buffered"),
     ("padding", "tool_calls", True, 1, set(), "stream_tool_arguments_buffered"),
     ("padding", "tool_calls", False, 1, {"stream_done_missing"}, "stream_tool_arguments_buffered"),
+    ("short_padded", "tool_calls", True, 2, set(), "stream_scenario_unobserved"),
+    ("short_padded", "tool_calls", False, 2, {"stream_done_missing"}, None),
+    ("short_padded_split", "tool_calls", True, 2, set(), "stream_scenario_unobserved"),
+    ("short_padded_split", "tool_calls", False, 2, {"stream_done_missing"}, None),
     ("split", "tool_calls", False, 2, {"stream_done_missing"}, None),
     ("split", "tool_calls", True, 0, set(), None),
     ("unfinished", None, False, 2, {"stream_finish_count_invalid", "stream_done_missing"}, None),
@@ -215,7 +219,19 @@ def test_tool_arguments_at_sse_eof(endpoint, tmp_path, capsys, shape, finish_rea
     arguments = json.dumps({"label": "A tiled mosaic catches the morning light. " * 15})
     if shape in {"invalid_json", "unfinished"}:
         arguments = arguments[:-2]
-    if shape in {"split", "invalid_json"}:
+    payload_length = None
+    if shape in {"short_padded", "short_padded_split"}:
+        compact = json.dumps({"label": "copper leaf"}, separators=(",", ":"))
+        payload_length = len(compact)
+        floor = catalog_plan("streaming.tool_argument_fragments")["cases"][0]["steps"][0]["expect"]["stream_checks"]["tool_argument_streaming"]
+        pad_length = floor - payload_length
+        padding = (" \t\r\n" * pad_length)[:pad_length]
+        key, value = compact.split(":", 1)
+        parts = (key + ":" + padding, value)  # Interior formatting; trimming cannot remove it.
+        if shape == "short_padded":
+            parts = ("".join(parts),)
+        assert len("".join(parts)) == floor
+    elif shape in {"split", "invalid_json"}:
         parts = (arguments[:55], arguments[55:])
     elif shape == "padding":
         parts = (arguments, " \t\r\n")
@@ -254,6 +270,10 @@ def test_tool_arguments_at_sse_eof(endpoint, tmp_path, capsys, shape, finish_rea
         if shape == "padding":
             problem = next(p for p in row["problems"] if p["code"] == argument_code)
             assert problem["actual"] == 1
+        if payload_length is not None and done:
+            problem, = row["problems"]
+            assert problem["actual"] == payload_length and problem["expected"] == len("".join(parts))
+            assert problem["path"] == ["response", "calls", 0, "arguments"]
 
 
 @pytest.mark.parametrize(("indices", "exit_status", "gate_status", "codes"), [

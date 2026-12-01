@@ -47,10 +47,11 @@ of the two arrays, not checkpoint token identity, the generation prefix, or
 selected-logprob values. The top-alternative check uses a text-only request.
 Selected and candidate token strings must be UTF-8 encodable even when their
 `bytes` field is null. Tool incrementality is measured in distinct SSE frames
-with argument payload, not HTTP writes or latency. JSON padding outside
-strings does not count; whitespace inside strings is preserved. Too-short
-arguments or missing separate tool-call starts in the between-calls probe are
-inconclusive, not passes. At a clean EOF, a normal `tool_calls` finish closes
+with argument payload, not HTTP writes or latency. JSON whitespace outside
+strings counts toward neither the payload length nor the frame count;
+whitespace inside strings counts as payload. Too-short arguments or missing
+separate tool-call starts in the between-calls probe are inconclusive, not
+passes. At a clean EOF, a normal `tool_calls` finish closes
 the arguments even if `[DONE]` is missing. Known argument or buffering
 failures still fail; without a known failure, missing `[DONE]` is incomplete.
 An unfinished tool call does not establish argument validity or buffering.

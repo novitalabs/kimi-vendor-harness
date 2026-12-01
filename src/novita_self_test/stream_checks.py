@@ -118,19 +118,21 @@ def _logprobs(chunks, choices, request, complete, add):
         add("stream_scenario_unobserved", "no text delta to exercise the logprobs scenario")
 
 
-def _argument_fragment(text: str, state: tuple[bool, bool]) -> tuple[tuple[bool, bool], bool]:
+def _argument_fragment(text: str, state: tuple[bool, bool]) -> tuple[tuple[bool, bool], int]:
     # JSON whitespace outside strings is padding; inside strings it is data.
     # Track quotes and escapes across fragments without changing the wire text.
     in_string, escaped = state
-    has_payload = bool(text) and (in_string or bool(text.strip(" \t\r\n")))
+    payload_chars = 0
     for char in text:
+        if in_string or char not in " \t\r\n":
+            payload_chars += 1
         if escaped:
             escaped = False
         elif char == '"':
             in_string = not in_string
         elif in_string and char == "\\":
             escaped = True
-    return (in_string, escaped), has_payload
+    return (in_string, escaped), payload_chars
 
 
 def _tool_checks(choices, calls, request, checks, complete, tool_choice_finished, add):
@@ -138,6 +140,7 @@ def _tool_checks(choices, calls, request, checks, complete, tool_choice_finished
     arg_min = checks.get("tool_argument_streaming") if tool_choice_finished else None
     history = checks.get("tool_history")
     indices, argument_frames = set(), Counter()
+    argument_chars: Counter[int] = Counter()
     argument_state: dict[int, tuple[bool, bool]] = {}
     last_index = None
     saw_tools = False
@@ -168,8 +171,9 @@ def _tool_checks(choices, calls, request, checks, complete, tool_choice_finished
             function = tool.get("function")
             args = function.get("arguments") if isinstance(function, dict) else None
             if arg_min is not None and isinstance(args, str) and args:
-                argument_state[index], has_payload = _argument_fragment(args, argument_state.get(index, (False, False)))
-                if has_payload:
+                argument_state[index], payload_chars = _argument_fragment(args, argument_state.get(index, (False, False)))
+                if payload_chars:
+                    argument_chars[index] += payload_chars
                     with_arguments.add(index)
             indices.add(index)
             last_index = index
@@ -180,10 +184,11 @@ def _tool_checks(choices, calls, request, checks, complete, tool_choice_finished
     if arg_min is not None:
         for index, call in enumerate(calls):
             path = ["response", "calls", index, "arguments"]
-            if len(call["arguments"]) < arg_min:
+            payload_chars = argument_chars[call["index"]]
+            if payload_chars < arg_min:
                 if complete:
-                    add("stream_scenario_unobserved", "arguments were too short to test buffering", expected=arg_min,
-                        actual=len(call["arguments"]), path=path)
+                    add("stream_scenario_unobserved", "argument payload was too short to test buffering", expected=arg_min,
+                        actual=payload_chars, path=path)
             elif argument_frames[call["index"]] < 2:
                 add("stream_tool_arguments_buffered", "long arguments need payload in at least two SSE frames",
                     expected=2, actual=argument_frames[call["index"]], path=path)
