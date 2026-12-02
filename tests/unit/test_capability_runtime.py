@@ -52,9 +52,31 @@ def choice_frame(delta, finish=None):
 
 @pytest.fixture(scope="module")
 def pattern_step():
-    case = next(case for case in load_cases() if case["id"] == "tool_call.schema.unanchored_pattern_values")
-    step, = case["steps"]
-    return step
+    # This request shape and oracle are unit-test data, not a capability case.
+    return {
+        "thinking": False,
+        "request": {
+            "messages": [{
+                "role": "user", "content": "Call mark_sample once. Copy the full strings exactly: label=「琥珀」, control=「雨燕」.",
+            }],
+            "tools": [{"type": "function", "function": {
+                "name": "mark_sample", "strict": True,
+                "parameters": {
+                    "type": "object", "required": ["label", "control"], "additionalProperties": False,
+                    "properties": {"label": {"type": "string", "pattern": r"\S", "minLength": 1}, "control": {"type": "string"}},
+                },
+            }}],
+            "tool_choice": "required",
+        },
+        "expect": {
+            "status": 200, "tools": "required", "tool_names": ["mark_sample"], "max_calls": 1,
+            "finish_reason": "tool_calls", "reasoning": False,
+            "arguments_schema": {
+                "type": "object", "required": ["label", "control"], "additionalProperties": False,
+                "properties": {"label": {"const": "琥珀"}, "control": {"const": "雨燕"}},
+            },
+        },
+    }
 
 
 def test_unanchored_pattern_request_leaves_value_and_control_unforced(pattern_step):
@@ -62,10 +84,10 @@ def test_unanchored_pattern_request_leaves_value_and_control_unforced(pattern_st
     tool, = request["tools"]
     assert tool["type"] == "function" and tool["function"]["strict"] is True
     assert pattern_step["thinking"] is False and request["tool_choice"] == "required"
-    assert tool["function"]["parameters"] == {
-        "type": "object", "required": ["label", "control"], "additionalProperties": False,
-        "properties": {"label": {"type": "string", "pattern": r"\S", "minLength": 1}, "control": {"type": "string"}},
-    }
+    wire_schema = oracle_validator(tool["function"]["parameters"])
+    assert wire_schema.is_valid({"label": " 琥 ", "control": ""})
+    assert not wire_schema.is_valid({"label": "琥"})
+    assert not wire_schema.is_valid({"label": "琥", "control": "雨", "extra": "x"})
 
 
 @pytest.mark.parametrize("stream", [False, True], ids=["nonstream", "sse"])

@@ -53,12 +53,10 @@ def test_profile_capabilities_gate_cases() -> None:
     assert "effort:low:unsupported" in flash["cases"][0]["missing_requirements"]
 
 
-def test_flash_keeps_existing_capabilities_without_claiming_strict_pattern_support() -> None:
+def test_flash_keeps_all_top_level_capabilities_and_gates_only_low_effort() -> None:
     plan = build_plan(load_cases(ROOT), model="kimi-k3-flash", root=ROOT)
-    assert [(case["id"], item) for case in plan["cases"] for item in case["missing_requirements"]
-            if item.startswith("feature:") and "platform." not in item] == [
-        ("tool_call.schema.unanchored_pattern_values", "feature:tool_call.schema.strict_unanchored_pattern:unknown"),
-    ]
+    assert not any(item.startswith("feature:") and "platform." not in item
+                   for case in plan["cases"] for item in case["missing_requirements"])
     assert {case["id"] for case in plan["cases"] if "effort:low:unsupported" in case["missing_requirements"]} == {
         "reasoning.precedence", "streaming.public_turn"
     }

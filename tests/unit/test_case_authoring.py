@@ -152,5 +152,5 @@ def test_stream_check_mismatches_are_author_errors(checkout, case_id, change, pa
 
 
 def test_committed_cases_remain_semantically_consistent():
-    assert len(load_cases()) == 69
+    assert len(load_cases()) == 68
     assert lint_cases()["status"] == "passed"

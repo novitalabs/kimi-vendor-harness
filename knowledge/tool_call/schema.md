@@ -60,23 +60,17 @@ v0.1.16. These are correspondences, not replacements for the existing case
 sources or evidence of Git ancestry. See the [pinned MIT license](https://github.com/MoonshotAI/Kimi-Vendor-Verifier/blob/27b62bb301cb017c1d2be253348a772083edfd72/LICENSE)
 and [retained notice](../../sources/licenses/kimi-vendor-verifier.MIT.txt).
 
-### Unanchored pattern value diagnostic
+### Offline control for unanchored patterns
 
-`tool_call.schema.unanchored_pattern_values` adapts the question in
-[`test_tool_pattern_does_not_truncate_to_first_char`](https://github.com/MoonshotAI/Kimi-Vendor-Verifier/blob/27b62bb301cb017c1d2be253348a772083edfd72/tests/tool_call_json_schema/test_tool_call_json_schema.py#L195-L261),
+The [runtime unit tests](../../tests/unit/test_capability_runtime.py) adapt the
+question in [`test_tool_pattern_does_not_truncate_to_first_char`](https://github.com/MoonshotAI/Kimi-Vendor-Verifier/blob/27b62bb301cb017c1d2be253348a772083edfd72/tests/tool_call_json_schema/test_tool_call_json_schema.py#L195-L261),
 not its payload. A one-character label can satisfy unanchored `\S` and
-`minLength: 1`; the local `expect.arguments_schema` still requires exact values
-for the label and the pattern-free control after JSON decoding. Key order and
-JSON escaping are not part of the oracle. The prompt asks for the full values,
-so a mismatch alone cannot locate the defect in grammar, model copying or
-response assembly.
+`minLength: 1`. The local `expect.arguments_schema` still checks both decoded
+strings exactly, including the pattern-free control. Key order and JSON
+escaping do not affect that check.
 
-This opt-in case needs evidence for strict unanchored pattern behavior and the
-stream dialect on the selected deployment. No bundled profile claims the
-`tool_call.schema.strict_unanchored_pattern` requirement, so its executable
-request budget is zero on those profiles. A target-bound plan that includes
-it is blocked. With `--select all`, add
-`--exclude tool_call.schema.unanchored_pattern_values` to retain the prior
-selection. On an eligible target it plans one nonstream and one SSE request
-per repeat, each capped at 128 output tokens, outside smoke and required gates.
-Execution also requires `--allow-opt-in` and separate traffic authorization.
+The synthetic request shape and replies are test-only: no catalog entry,
+planned request, or claim about a live grammar or streaming implementation.
+A separate catalog case would require evidence for strict unanchored patterns
+and the stream dialect on a named deployment, review, and separate traffic
+authorization.
