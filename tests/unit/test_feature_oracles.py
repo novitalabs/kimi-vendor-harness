@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -15,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def reply(*, content="", name=None, arguments="{}"):
-    message = {"role": "assistant", "content": content}
+    message: dict[str, Any] = {"role": "assistant", "content": content}
     if name is not None:
         message["tool_calls"] = [{"id": "call_0", "type": "function", "function": {"name": name, "arguments": arguments}}]
     return parse_reply(200, json.dumps({"id": "chatcmpl-test", "model": "fake", "created": 0, "object": "chat.completion",
@@ -24,8 +25,8 @@ def reply(*, content="", name=None, arguments="{}"):
         "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}}), stream=False)
 
 
-def test_all_schema_requests_have_exact_local_oracles_and_negative_controls():
-    cases = [case for case in load_cases(ROOT) if case["id"].startswith("tool_call.schema.")]
+def test_schema_gates_have_matching_local_oracles_and_negative_controls():
+    cases = [case for case in load_cases(ROOT) if case["id"].startswith("tool_call.schema.") and case["role"] == "gate"]
     assert len(cases) >= 4
     for case in cases:
         step = case["steps"][0]

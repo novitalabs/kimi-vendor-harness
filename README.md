@@ -5,8 +5,8 @@ output, reasoning channels, SSE, usage, prompt/parser behavior and multi-turn
 state. It is **not** vendor acceptance or a planning, reasoning, coding, vision
 or long-context quality benchmark.
 
-The catalog has **68 endpoint cases**. Default `smoke` is **9 cases / 13 HTTP
-requests** for `kimi-k3` and `kimi-k3-flash`. `kimi-k31-pro` is a **provisional,
+The catalog has **69 endpoint cases**. Default `smoke` is **9 cases / 13 planned
+HTTP requests** for `kimi-k3` and `kimi-k3-flash`. `kimi-k31-pro` is a **provisional,
 blocked contract scaffold**, not verified support; it inherits no K3/Flash token
 ids, efforts or API policy.
 
@@ -86,8 +86,8 @@ see [case authoring](docs/capability-taxonomy.md).
 
 Safety limits remain: concurrency 1, no implicit retry, request/output ceilings,
 per-request wall-clock timeout, 16 MiB response cap, and stop on service/transport
-failures. Long-history/platform cases tagged `opt_in` also need
-`--allow-opt-in`. Negative probes require a target where they are safe.
+failures. Cases tagged `opt_in` also need `--allow-opt-in`. Negative probes
+require a target where they are safe.
 Credentials, doctor success and `--execute` are not permission to send traffic.
 
 Each run writes public plan/access metadata, `report.json`, `report.md`, and

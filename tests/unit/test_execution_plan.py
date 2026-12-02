@@ -59,6 +59,45 @@ def test_oversized_target_bound_plan_rejects_before_expanding_requests(checkout,
     assert exc.value.code == "request_budget_exceeded"
 
 
+def test_strict_pattern_opt_in_and_request_ceiling_on_synthetic_eligible_profile(checkout, service, monkeypatch):
+    import yaml
+
+    from novita_self_test.capability_runtime import CapabilityClient, run_plan
+    from novita_self_test.case_catalog import load_profile
+
+    # Test-only authority; the bundled profiles do not make this claim.
+    profile = load_profile("kimi-k3", checkout)
+    profile["features"]["tool_call.schema.strict_unanchored_pattern"] = {
+        "expectation": "optional", "evidence": ["synthetic fixture, not deployment evidence"],
+    }
+    (checkout / "profiles/kimi-k3.yaml").write_text(yaml.safe_dump(profile))
+    selector = ["tool_call.schema.unanchored_pattern_values"]
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("diagnostic preflight sent a request")
+
+    monkeypatch.setattr(CapabilityClient, "call", forbidden)
+    with pytest.raises(ConfigError) as exc:
+        create_plan(model="kimi-k3", selectors=selector, service=service, root=checkout, max_requests=1)
+    assert exc.value.code == "request_budget_exceeded"
+    plan = create_plan(model="kimi-k3", selectors=selector, service=service, root=checkout, max_requests=2)
+    assert plan["executable"] and plan["opt_in_cases"] == selector
+    assert plan["request_budget"] == 2 and plan["max_output_tokens_budget"] == 256
+    assert plan["concurrency"] == 1 and plan["retries"] == 0
+    prepared = verify_plan(plan, service, root=checkout)
+    assert [unit.mode for unit in prepared] == ["nonstream", "stream"]
+    token_key = plan["execution"]["token_parameter"]
+    for unit in prepared:
+        assert unit.request[token_key] == 128 and unit.request["reasoning_effort"] == "none"
+        assert unit.request["tools"] == unit.step["request"]["tools"]
+    repeated = create_plan(model="kimi-k3", selectors=selector, service=service, root=checkout, max_requests=4, repeat=2)
+    assert repeated["request_budget"] == 4 and repeated["max_output_tokens_budget"] == 512
+    for cap, allow, code in ((2, False, "opt_in_ack_required"), (1, True, "request_budget_exceeded")):
+        with pytest.raises(ConfigError) as exc:
+            run_plan(plan, service, max_requests=cap, root=checkout, allow_opt_in=allow)
+        assert exc.value.code == code
+
+
 def test_discovery_plan_requires_explicit_target_before_execution(checkout, service):
     plan = create_plan(model="kimi-k3", root=checkout)
     assert plan["executable"] is False

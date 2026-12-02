@@ -17,6 +17,18 @@ sources:
     note: >-
       Local research checkout used to classify K3-Flash/new_model feature
       tests. It is not a runtime dependency of the harness.
+  kimi_vendor_verifier_public:
+    kind: upstream_feature_source
+    repository: MoonshotAI/Kimi-Vendor-Verifier
+    commit: 27b62bb301cb017c1d2be253348a772083edfd72
+    tree: 8c46588717b814a7b5c49d0b27730f05076405ca
+    license: MIT
+    license_notice: sources/licenses/kimi-vendor-verifier.MIT.txt
+    note: >-
+      Read-only public evidence, not a runtime dependency or a replacement for
+      historical KVV provenance. Correspondence does not establish Git ancestry.
+      See knowledge/tool_call/schema.md and knowledge/reasoning/README.md for
+      pinned citations and adaptation boundaries.
   k3_parser_vectors:
     kind: extracted_parser_contract
     source: novitalabs/vllm-int:k3-flash-kvv@c94c52e24e40
