@@ -11,7 +11,9 @@ from novita_self_test import capability_runtime as runtime
 from novita_self_test.capability_runtime import (
     CapabilityClient, Reply, assert_reply, parse_reply, run_plan, service_failure,
 )
+from novita_self_test.case_catalog import load_cases
 from novita_self_test.config import ConfigError, ServiceAccess
+from novita_self_test.contracts import oracle_validator
 from novita_self_test.request_preparation import materialize_step
 from novita_self_test.wire_issue import WireIssue
 
@@ -42,6 +44,152 @@ def stream_frames():
 
 def sse(frames, done=True):
     return "\n\n".join("data: " + json.dumps({"id": "chatcmpl-test", "model": "fake", "object": "chat.completion.chunk", "created": 0, **item}) for item in frames) + ("\n\ndata: [DONE]\n\n" if done else "\n\n")
+
+
+def choice_frame(delta, finish=None):
+    return {"choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+
+
+@pytest.fixture(scope="module")
+def pattern_step():
+    # This request shape and oracle are unit-test data, not a capability case.
+    return {
+        "thinking": False,
+        "request": {
+            "messages": [{
+                "role": "user", "content": "Call mark_sample once. Copy the full strings exactly: label=「琥珀」, control=「雨燕」.",
+            }],
+            "tools": [{"type": "function", "function": {
+                "name": "mark_sample", "strict": True,
+                "parameters": {
+                    "type": "object", "required": ["label", "control"], "additionalProperties": False,
+                    "properties": {"label": {"type": "string", "pattern": r"\S", "minLength": 1}, "control": {"type": "string"}},
+                },
+            }}],
+            "tool_choice": "required",
+        },
+        "expect": {
+            "status": 200, "tools": "required", "tool_names": ["mark_sample"], "max_calls": 1,
+            "finish_reason": "tool_calls", "reasoning": False,
+            "arguments_schema": {
+                "type": "object", "required": ["label", "control"], "additionalProperties": False,
+                "properties": {"label": {"const": "琥珀"}, "control": {"const": "雨燕"}},
+            },
+        },
+    }
+
+
+def test_unanchored_pattern_request_leaves_value_and_control_unforced(pattern_step):
+    request = pattern_step["request"]
+    tool, = request["tools"]
+    assert tool["type"] == "function" and tool["function"]["strict"] is True
+    assert pattern_step["thinking"] is False and request["tool_choice"] == "required"
+    wire_schema = oracle_validator(tool["function"]["parameters"])
+    assert wire_schema.is_valid({"label": " 琥 ", "control": ""})
+    assert not wire_schema.is_valid({"label": "琥"})
+    assert not wire_schema.is_valid({"label": "琥", "control": "雨", "extra": "x"})
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["nonstream", "sse"])
+@pytest.mark.parametrize("arguments,wire_valid,field", [
+    pytest.param({"control": "雨燕", "label": "琥珀"}, True, None, id="full-values"),
+    pytest.param({"label": "琥", "control": "雨燕"}, True, "label", id="short-patterned-value"),
+    pytest.param({"label": "琥珀", "control": "雨"}, True, "control", id="short-control-value"),
+    pytest.param({"label": " ", "control": "雨燕"}, False, "label", id="wire-schema-invalid"),
+])
+def test_unanchored_pattern_compares_full_decoded_values(pattern_step, stream, arguments, wire_valid, field):
+    function = pattern_step["request"]["tools"][0]["function"]
+    assert oracle_validator(function["parameters"]).is_valid(arguments) is wire_valid
+    # The complete control reverses the oracle's key order and may escape Unicode.
+    actual = pattern_reply(function["name"], json.dumps(arguments, ensure_ascii=not stream), "tool_calls", stream=stream)
+    expect = pattern_step["expect"]
+    problems = assert_reply(actual, expect, [])
+    assert runtime._outcome(actual, expect, problems) == (("passed" if field is None else "failed"), None)
+    assert [(p["code"], p["path"]) for p in problems] == (
+        [] if field is None else [("arguments_schema_mismatch", ["calls", 0, "arguments", field])]
+    )
+
+
+def pattern_reply(name, arguments, finish, *, stream):
+    if not stream:
+        raw = json.dumps(completion(None, calls=[tool_call(name, arguments)], finish=finish))
+        return parse_reply(200, raw, stream=False)
+    split = len(arguments) // 2
+    chunks = [choice_frame({"role": "assistant", "content": ""}),
+              choice_frame({"tool_calls": [{"index": 0, **tool_call(name, "")}]}),
+              *(choice_frame({"tool_calls": [{"index": 0, "function": {"arguments": part}}]})
+                for part in (arguments[:split], arguments[split:]))]
+    if finish is not None:
+        chunks.append(choice_frame({}, finish))
+    return parse_reply(200, sse(chunks, done=finish is not None), stream=True)
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["nonstream", "sse"])
+@pytest.mark.parametrize("finish,status,code", [
+    ("tool_calls", "failed", "arguments_json_invalid"),
+    ("length", "inconclusive", "output_truncated"),
+    (None, "inconclusive", "response_incomplete"),
+], ids=["finished-invalid-json", "length", "missing-finish"])
+def test_unanchored_pattern_distinguishes_invalid_and_unfinished_json(pattern_step, stream, finish, status, code):
+    name = pattern_step["request"]["tools"][0]["function"]["name"]
+    actual = pattern_reply(name, '{"label":"琥', finish, stream=stream)
+    expect = pattern_step["expect"]
+    problems = assert_reply(actual, expect, [])
+    assert runtime._outcome(actual, expect, problems) == (status, None)
+    assert {p["code"] for p in problems} == {code}
+
+
+def offline_stop_evidence(reply: Reply, sentinel: str, prefix: str) -> str:
+    """Check synthetic replies only; neither match nor apply a stop sequence."""
+    expect = {"status": 200, "finish_reason": "stop", "tools": "none"}
+    status, _ = runtime._outcome(reply, expect, assert_reply(reply, expect, []))
+    if status != "passed":
+        return status
+    if sentinel not in reply.reasoning:
+        return "missing_reasoning_sentinel"
+    if sentinel in reply.content:
+        return "public_sentinel_leak"
+    if reply.content != prefix:
+        return "wrong_public_prefix"
+    return "matched_evidence"
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["nonstream", "sse"])
+@pytest.mark.parametrize("reasoning,content,finish,expected", [
+    pytest.param(("Note ~CU", "T~ in the plan."), ("fe", "rn"), "stop", "matched_evidence", id="complete"),
+    pytest.param(("Note ~CU", "T~ in the plan."), ("fern~CU", "T~moss"), "stop", "public_sentinel_leak", id="sentinel-leaked"),
+    pytest.param(("Note ~CU", "T~ in the plan."), ("fern~CU",), "stop", "wrong_public_prefix", id="partial-leak"),
+    pytest.param(("Note ~CU", "T~ in the plan."), (), "stop", "wrong_public_prefix", id="prefix-lost"),
+    pytest.param(("Note ~CU",), ("fern",), "stop", "missing_reasoning_sentinel", id="reasoning-witness-missing"),
+    pytest.param(("Note ~CUT~",), ("fern",), "length", "inconclusive", id="length"),
+])
+def test_stop_evidence_keeps_reasoning_sentinel_and_only_the_public_prefix(stream, reasoning, content, finish, expected):
+    if stream:
+        raw = sse([choice_frame({"role": "assistant"}),
+                   *(choice_frame({"reasoning_content": part}) for part in reasoning),
+                   *(choice_frame({"content": part}) for part in content), choice_frame({}, finish)])
+    else:
+        body = completion("".join(content), finish=finish)
+        body["choices"][0]["message"]["reasoning_content"] = "".join(reasoning)
+        raw = json.dumps(body)
+    # The intended untruncated public text is fern~CUT~moss.
+    reply = parse_reply(200, raw, stream=stream)
+    assert offline_stop_evidence(reply, "~CUT~", "fern") == expected
+
+
+@pytest.mark.parametrize("finish,done,status,wire_code", [
+    (True, False, "inconclusive", "stream_done_missing"),
+    (False, False, "inconclusive", "stream_finish_count_invalid"),
+    (False, True, "failed", "stream_done_before_finish"),
+], ids=["no-done", "no-finish-or-done", "done-without-finish"])
+def test_stop_evidence_needs_sse_finish_and_done(finish, done, status, wire_code):
+    chunks = [choice_frame({"role": "assistant"}), choice_frame({"reasoning_content": "~CUT~"}),
+              choice_frame({"content": "fern"})]
+    if finish:
+        chunks.append(choice_frame({}, "stop"))
+    reply = parse_reply(200, sse(chunks, done=done), stream=True)
+    assert wire_code in {error.code for error in reply.errors}
+    assert offline_stop_evidence(reply, "~CUT~", "fern") == status
 
 
 def test_parse_stream_merges_tool_deltas_and_requires_done():
@@ -220,7 +368,6 @@ def test_truncated_output_is_inconclusive_not_model_failure(service, monkeypatch
 
 
 def test_output_cap_allows_intentional_truncation_but_checks_usage(service, monkeypatch, tmp_path):
-    from novita_self_test.case_catalog import load_cases
     case = next(item for item in load_cases() if item["id"] == "protocol.token_limits")
     replies = iter([
         parse_reply(200, json.dumps(completion("", finish="length", usage={"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3})), stream=False),

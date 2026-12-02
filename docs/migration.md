@@ -42,6 +42,12 @@ not require that checkout to run. The pinned parser vectors retain their own
 vLLM-int provenance. Future KVV refreshes should re-extract feature cases and
 update provenance rather than reintroducing a whole vendor tree.
 
+The [pinned public KVV citations](../knowledge/tool_call/schema.md#supplemental-public-kvv-evidence)
+are supplementary, not a change to nvst, model profiles or acceptance pins.
+They do not establish deployed regex/stream dialect support, public-only stop
+behavior, checkpoint token parity or full Walle coverage. Recursive reference,
+typeless-schema and tokenizer-seam coverage were not imported.
+
 ## Why
 
 Benchmarks can expose a useful defect. When that happens, minimize the defect

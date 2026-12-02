@@ -102,6 +102,31 @@ def access_file(tmp_path, **overrides):
     return path
 
 
+def test_offline_pattern_sample_is_not_selectable(tmp_path, capsys):
+    selector = ["--select", "tool_call.schema.unanchored_pattern_values"]
+    access = ["--service-access", str(access_file(tmp_path))]
+    for command in (["plan", *selector], ["plan", *selector, *access],
+                    ["doctor", *selector, *access], ["run", *selector, *access, "--execute"]):
+        assert main(command) == 2
+        result = json.loads(capsys.readouterr().out)
+        assert result["error"]["code"] == "selector_not_found" and result["endpoint_requests"] == 0
+
+
+@pytest.mark.parametrize("model", ["kimi-k3", "kimi-k3-flash"])
+def test_tool_schema_path_still_binds_all_eight_requests(model, tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("CLI_TEST_KEY", "synthetic-cli-key")
+    path = tmp_path / "plan.json"
+    access = ["--service-access", str(access_file(tmp_path, model_family=model))]
+    assert main(["plan", "--model", model, "--select", "tool_call/schema", *access,
+                 "--max-requests", "8", "--out", str(path)]) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["executable"] and plan["opt_in_cases"] == []
+    assert len(plan["cases"]) == 4 and len(plan["units"]) == plan["request_budget"] == 8
+    assert main(["doctor", "--plan", str(path), *access]) == 0
+    doctor = json.loads(capsys.readouterr().out)
+    assert doctor["status"] == "passed" and doctor["planned_requests"] == 8 and not doctor["endpoint_probe"]
+
+
 def test_doctor_validates_access_file_and_key_without_probe(tmp_path, monkeypatch, capsys):
     missing = tmp_path / "missing.json"
     assert main(["doctor", "--service-access", str(missing)]) == 2
