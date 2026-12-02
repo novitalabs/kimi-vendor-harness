@@ -47,7 +47,7 @@ def execution_config(*, max_requests: int, timeout: float) -> dict:
 
 
 def _unit_hashes(prepared: list[PreparedStep]) -> list[dict]:
-    return [{"id": unit.case["id"], "repeat": unit.repeat, "group": unit.group, "step": unit.index, "mode": unit.mode,
+    return [{"id": unit.case["id"], "repeat": unit.repeat, "group": unit.group, "step": unit.step_index, "mode": unit.mode,
              "request_sha256": canonical_hash(unit.request), "expect_sha256": canonical_hash(unit.expect),
              "binding_sha256": canonical_hash(unit.step.get("continue_from"))} for unit in prepared]
 

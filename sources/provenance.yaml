@@ -32,6 +32,13 @@ sources:
       Historical harness-owned tests are inspectable at this Git revision;
       they are not KVV tests. Stream cases implement a selected subset of the
       historical Stream Spec revision 244 interpretation, not the full suite.
+  stream_regressions:
+    kind: harness_owned_regression
+    repository: novitalabs/kimi-vendor-harness
+    issue: 1
+    note: >-
+      Independently authored, bounded probes for selected stream regressions.
+      They do not reproduce a vendor suite or certify checkpoint-specific tokens.
   k31_toolcall_guide:
     kind: internal_knowledge
     source: tasks/kimi-k31-production-adaptation/TOOLCALL-PORTING-GUIDE.md

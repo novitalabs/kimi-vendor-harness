@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -15,7 +16,7 @@ from novita_self_test.request_preparation import materialize_step
 from novita_self_test.wire_issue import WireIssue
 
 
-def completion(content="OK", *, calls=None, finish="stop", usage=None):
+def completion(content: Any = "OK", *, calls=None, finish: Any = "stop", usage=None):
     message = {"role": "assistant", "content": content}
     if calls is not None:
         message["tool_calls"] = calls
@@ -79,6 +80,15 @@ def test_malformed_stream_lifecycle_is_rejected(fault):
         second["function"].pop("arguments")
     reply = parse_reply(200, sse(frames), stream=True)
     assert reply.errors, fault
+
+
+def test_empty_terminal_finish_reason_is_not_a_success():
+    frames = stream_frames()
+    frames[-2]["choices"][0]["finish_reason"] = ""
+    reply = parse_reply(200, sse(frames), stream=True)
+    expect = {"status": 200}
+    assert {error.code for error in reply.errors} == {"stream_finish_reason_empty"}
+    assert runtime._outcome(reply, expect, assert_reply(reply, expect, []))[0] == "failed"
 
 
 def test_stream_summary_is_allowed_but_missing_done_is_inconclusive():
@@ -255,15 +265,18 @@ def test_budget_mismatch_and_invalid_timeout_send_nothing(service, monkeypatch, 
     assert not (tmp_path / "results").exists()
 
 
-def test_fixture_preserves_non_runner_fields_and_stream_options(tmp_path, service):
+@pytest.mark.parametrize("options", [None, {}, {"include_usage": False}, {"include_internal_content": True}])
+def test_fixture_preserves_non_runner_fields_and_stream_options(tmp_path, service, options):
     request = {"messages": [{"role": "user", "content": "Hi"}], "temperature": 0.6, "top_p": 0.95,
-               "parallel_tool_calls": False, "stream_options": {"include_internal_content": True}}
+               "parallel_tool_calls": False}
+    if options is not None:
+        request["stream_options"] = options
     path = tmp_path / "request.json"
     path.write_text(json.dumps(request, indent=2))
     wire = materialize_step({"request_fixture": path.name}, {"max_output_tokens": 16}, service, "stream", tmp_path)
-    assert {key: wire[key] for key in request if key != "stream_options"} == {key: request[key] for key in request if key != "stream_options"}
-    assert wire["stream_options"] == {"include_internal_content": True, "include_usage": True}
-    assert set(wire) - set(request) == {"model", "stream", "max_tokens"}
+    assert {key: wire[key] for key in request} == request
+    assert wire["stream_options"] == ({"include_usage": True} if options is None else options)
+    assert set(wire) - set(request) - {"stream_options"} == {"model", "stream", "max_tokens"}
 
 
 @pytest.mark.parametrize("text", ["before\u2028after", "before\u2029after", "before\u0085after"])

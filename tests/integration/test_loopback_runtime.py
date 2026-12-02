@@ -12,6 +12,7 @@ import threading
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -23,7 +24,7 @@ from novita_self_test.config import ConfigError, ServiceAccess
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def completion(content="OK", *, calls=None, finish=None, usage=None):
+def completion(content: Any = "OK", *, calls=None, finish=None, usage=None):
     message = {"role": "assistant", "content": content}
     if calls is not None:
         message["tool_calls"] = calls
@@ -70,11 +71,11 @@ def endpoint(monkeypatch, tmp_path):
     monkeypatch.setenv("NVST_RESULTS_ROOT", str(tmp_path / "runs"))
 
     @contextmanager
-    def serve(responder=None, base_handler=BaseHTTPRequestHandler):
+    def serve(responder=None, base_handler: type[BaseHTTPRequestHandler] = BaseHTTPRequestHandler):
         requests = []
 
         class Handler(base_handler):
-            def log_message(self, *args):
+            def log_message(self, format, *args):
                 pass
 
             def do_POST(self):
@@ -85,7 +86,9 @@ def endpoint(monkeypatch, tmp_path):
                     import io
                     self.rfile = io.BytesIO(json.dumps(request).encode())
                     self.headers.replace_header("Content-Length", str(len(self.rfile.getvalue())))
-                    return super().do_POST()
+                    do_post = getattr(base_handler, "do_POST", None)
+                    assert callable(do_post)
+                    return do_post(self)
                 responder(self, request, len(requests))
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -112,6 +115,7 @@ def evidence(report, n=0):
 
 def test_healthy_smoke_through_cli_counts_exact_http_requests(endpoint, tmp_path, capsys):
     spec = importlib.util.spec_from_file_location("loopback_fake", ROOT / "tests/support/fake_k3_server.py")
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     with endpoint(base_handler=module.Handler) as (access, requests):
@@ -194,6 +198,278 @@ def test_http_stream_lifecycle(endpoint, fault):
         assert report["status"] == want
         assert len(requests) == 1
         assert evidence(report)["response"]["raw"] == raw
+
+
+@pytest.mark.parametrize(("shape", "finish_reason", "done", "exit_status", "wire_codes", "argument_code"), [
+    ("invalid_json", "tool_calls", False, 1, {"stream_done_missing"}, "arguments_json_invalid"),
+    ("buffered", "tool_calls", False, 1, {"stream_done_missing"}, "stream_tool_arguments_buffered"),
+    ("padding", "tool_calls", True, 1, set(), "stream_tool_arguments_buffered"),
+    ("padding", "tool_calls", False, 1, {"stream_done_missing"}, "stream_tool_arguments_buffered"),
+    ("short_padded", "tool_calls", True, 2, set(), "stream_scenario_unobserved"),
+    ("short_padded", "tool_calls", False, 2, {"stream_done_missing"}, None),
+    ("short_padded_split", "tool_calls", True, 2, set(), "stream_scenario_unobserved"),
+    ("short_padded_split", "tool_calls", False, 2, {"stream_done_missing"}, None),
+    ("split", "tool_calls", False, 2, {"stream_done_missing"}, None),
+    ("split", "tool_calls", True, 0, set(), None),
+    ("unfinished", None, False, 2, {"stream_finish_count_invalid", "stream_done_missing"}, None),
+])
+def test_tool_arguments_at_sse_eof(endpoint, tmp_path, capsys, shape, finish_reason, done, exit_status, wire_codes, argument_code):
+    opening, tool_header, fragment, finish, _ = frames()
+    tool_header["choices"][0]["delta"]["tool_calls"][0]["function"]["name"] = "draft_label"
+    arguments = json.dumps({"label": "A tiled mosaic catches the morning light. " * 15})
+    if shape in {"invalid_json", "unfinished"}:
+        arguments = arguments[:-2]
+    payload_length = None
+    if shape in {"short_padded", "short_padded_split"}:
+        compact = json.dumps({"label": "copper leaf"}, separators=(",", ":"))
+        payload_length = len(compact)
+        floor = catalog_plan("streaming.tool_argument_fragments")["cases"][0]["steps"][0]["expect"]["stream_checks"]["tool_argument_streaming"]
+        pad_length = floor - payload_length
+        padding = (" \t\r\n" * pad_length)[:pad_length]
+        key, value = compact.split(":", 1)
+        parts = (key + ":" + padding, value)  # Interior formatting; trimming cannot remove it.
+        if shape == "short_padded":
+            parts = ("".join(parts),)
+        assert len("".join(parts)) == floor
+    elif shape in {"split", "invalid_json"}:
+        parts = (arguments[:55], arguments[55:])
+    elif shape == "padding":
+        parts = (arguments, " \t\r\n")
+    else:
+        parts = (arguments,)
+    chunks = [opening, tool_header]
+    for part in parts:
+        delta = copy.deepcopy(fragment)
+        delta["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"] = part
+        chunks.append(delta)
+    if finish_reason is not None:
+        finish["choices"][0]["finish_reason"] = finish_reason
+        chunks.append(finish)
+    raw = sse(chunks, done=done)
+    with endpoint(lambda handler, _req, _n: send(handler, raw=raw, stream=True)) as (access, requests):
+        path = tmp_path / "access.json"
+        path.write_text(json.dumps(access.public_dict()))
+        assert main(["run", "--service-access", str(path), "--select", "streaming.tool_argument_fragments",
+                     "--execute", "--max-requests", "1"]) == exit_status
+        report = json.loads(capsys.readouterr().out)
+        assert len(requests) == report["actual_requests"] == report["planned_requests"] == 1
+        assert report["status"] == {0: "passed", 1: "failed", 2: "incomplete"}[exit_status]
+        assert report["gate_summary"]["status"] == "not_selected"
+        row, = report["results"]
+        assert row["status"] == {0: "passed", 1: "failed", 2: "inconclusive"}[exit_status]
+        assert row["failure_class"] is None
+        assert {p["code"] for p in row["problems"]} == (
+            ({"response_incomplete"} if wire_codes else set()) | ({argument_code} if argument_code else set())
+        )
+        response = evidence(report)["response"]
+        assert response["finish_reason"] == finish_reason
+        assert response["done"] == done and response["incomplete"] == (not done)
+        assert response["raw"] == raw and response["calls"][0]["arguments"] == "".join(parts)
+        assert {error["code"] for error in response["errors"]} == wire_codes
+        assert all(error["category"] == "incomplete" for error in response["errors"])
+        if shape == "padding":
+            problem = next(p for p in row["problems"] if p["code"] == argument_code)
+            assert problem["actual"] == 1
+        if payload_length is not None and done:
+            problem, = row["problems"]
+            assert problem["actual"] == payload_length and problem["expected"] == len("".join(parts))
+            assert problem["path"] == ["response", "calls", 0, "arguments"]
+
+
+@pytest.mark.parametrize(("indices", "exit_status", "gate_status", "codes"), [
+    ([0, 1], 0, "passed", set()),
+    ([0], 2, "incomplete", {"stream_scenario_unobserved"}),
+    ([0, 1, 0], 1, "failed", {"stream_tool_index_order"}),
+    ([1], 1, "failed", {"stream_tool_index_order", "stream_scenario_unobserved"}),
+    ([], 1, "failed", {"tool_call_missing"}),
+])
+def test_tool_history_gate_requires_cluster_evidence(endpoint, tmp_path, capsys, indices, exit_status, gate_status, codes):
+    opening, _, _, finish, _ = frames()
+    chunks = [opening]
+    for index in dict.fromkeys(indices):
+        chunks.append({"choices": [{"index": 0, "delta": {"tool_calls": [
+            {"index": index, **call(name="lookup_bay", id=f"opaque-bay-{index}", arguments="")}
+        ]}, "finish_reason": None}]})
+        chunks.append({"choices": [{"index": 0, "delta": {"tool_calls": [
+            {"index": index, "function": {"arguments": json.dumps({"route": ("R2", "L6")[index]})}}
+        ]}, "finish_reason": None}]})
+    if indices == [0, 1, 0]:
+        chunks.append({"choices": [{"index": 0, "delta": {"tool_calls": [
+            {"index": 0, "function": {"arguments": " "}}
+        ]}, "finish_reason": None}]})
+    if not indices:
+        finish["choices"][0]["finish_reason"] = "stop"
+    chunks.append(finish)
+    with endpoint(lambda handler, _req, _n: send(handler, raw=sse(chunks), stream=True)) as (access, requests):
+        access_path = tmp_path / "history-access.json"
+        access_path.write_text(json.dumps(access.public_dict()))
+        assert main(["run", "--service-access", str(access_path), "--select", "conversation_state.stream_tool_ids",
+                     "--execute", "--max-requests", "1"]) == exit_status
+        report = json.loads(capsys.readouterr().out)
+        assert len(requests) == report["actual_requests"] == report["planned_requests"] == 1
+        assert requests[0]["parallel_tool_calls"] is True
+        gate = report["gate_summary"]
+        assert report["status"] == gate["status"] == gate_status
+        assert gate["required_cases"] == 1
+        row, = report["results"]
+        assert gate["gaps"] == ([row["id"]] if gate_status == "incomplete" else [])
+        assert gate["failures"] == ([row["id"]] if gate_status == "failed" else [])
+        assert row["status"] == ("inconclusive" if gate_status == "incomplete" else gate_status)
+        assert {p["code"] for p in row["problems"]} == codes
+
+
+@pytest.mark.parametrize(("fault", "exit_status", "row_status", "code"), [
+    (None, 0, "passed", None),
+    ("late_text", 1, "failed", "stream_content_after_tools"),
+    ("one_tool", 2, "inconclusive", "stream_scenario_unobserved"),
+    ("mixed_keys", 1, "failed", "stream_channel_keys_overlap"),
+    ("pending_zero", 1, "passed", None),
+])
+def test_stream_diagnostic_exit_does_not_change_p0_gate(endpoint, tmp_path, capsys, fault, exit_status, row_status, code):
+    def responder(handler, req, _n):
+        first, header, arguments, finish, _ = frames()
+        chunks = [first]
+        internal = req.get("stream_options", {}).get("include_internal_content")
+        if not req.get("tools"):
+            if req.get("reasoning_effort") == "max":
+                chunks.append({"choices": [{"index": 0, "delta": {"reasoning_content": "compare"}, "finish_reason": None}]})
+            chunks.append({"choices": [{"index": 0, "delta": {"content": "Local response"}, "finish_reason": None}]})
+            finish["choices"][0]["finish_reason"] = "stop"
+        else:
+            header_call = header["choices"][0]["delta"]["tool_calls"][0]
+            header_call["function"]["name"] = req["tools"][0]["function"]["name"]
+            chunks.extend([header, arguments])
+            if not internal and fault != "one_tool":
+                second, fragment = copy.deepcopy(header), copy.deepcopy(arguments)
+                second["choices"][0]["delta"]["tool_calls"][0].update(index=1, id="call_1")
+                fragment["choices"][0]["delta"]["tool_calls"][0]["index"] = 1
+                if fault == "late_text":
+                    chunks.append({"choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": None}]})
+                elif fault == "mixed_keys":
+                    arguments["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"] = '{"sample":"M4"}'
+                    fragment["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"] = '{"sample":"V8"}'
+                    second["choices"][0]["delta"]["content"] = ""
+                chunks.extend([second, fragment])
+        if internal:
+            chunks[0]["choices"][0]["internal_content"] = [
+                {"token_ids": [33], "logprobs": [-9999.0]}, {"token_ids": [71], "logprobs": [-9999.0]},
+            ]
+            pending_score = 0.0 if fault == "pending_zero" and req.get("reasoning_effort") == "max" else -9999.0
+            chunks[1]["choices"][0]["internal_content"] = [{"token_ids": [42, 47], "logprobs": [pending_score, 0.0]}]
+            for chunk in chunks[2:]:
+                chunk["choices"][0]["internal_content"] = [{"token_ids": [81, 93], "logprobs": [-0.25, -9999.0]}]
+        send(handler, raw=sse([*chunks, finish]), stream=True)
+
+    with endpoint(responder) as (access, requests):
+        path, saved = tmp_path / "stream-access.json", tmp_path / "stream-plan.json"
+        path.write_text(json.dumps(access.public_dict()))
+        diagnostic = "streaming.channel_exclusivity" if fault == "mixed_keys" else "streaming.no_content_after_tools"
+        assert main(["plan", "--service-access", str(path), "--select", "streaming.internal_content",
+                     "--select", diagnostic, "--max-requests", "4", "--out", str(saved)]) == 0
+        plan = json.loads(capsys.readouterr().out)
+        assert main(["doctor", "--service-access", str(path), "--plan", str(saved)]) == 0
+        assert not json.loads(capsys.readouterr().out)["endpoint_probe"] and not requests
+        args = ["run", "--service-access", str(path), "--plan", str(saved), "--execute"]
+        if fault == "mixed_keys":
+            assert plan["opt_in_cases"] == [diagnostic]
+            assert main(args) == 2
+            blocked = json.loads(capsys.readouterr().out)
+            assert blocked["error"]["code"] == "opt_in_ack_required"
+            assert blocked["endpoint_requests"] == 0 and not requests
+            args.append("--allow-opt-in")
+        assert main(args) == exit_status
+        report = json.loads(capsys.readouterr().out)
+        assert report["plan_sha256"] == plan["plan_sha256"]
+        assert len(requests) == report["actual_requests"] == report["planned_requests"] == 4
+        assert report["status"] == {0: "passed", 1: "failed", 2: "incomplete"}[exit_status]
+        gate = report["gate_summary"]
+        assert gate["required_cases"] == 1
+        rows = [row["status"] for row in report["results"]]
+        if fault == "pending_zero":
+            assert gate["status"] == "failed" and gate["failures"] == ["streaming.internal_content"]
+            assert rows == ["passed", "failed", "passed", "passed"]
+            problem, = report["results"][1]["problems"]
+            assert problem["code"] == "stream_internal_pending_logprob_invalid"
+            assert (problem["expected"], problem["actual"]) == (-9999.0, 0.0)
+            assert problem["path"] == ["response", "chunks", 1, "choices", 0, "internal_content", 0, "logprobs", 0]
+            assert not evidence(report, 1)["response"]["errors"]
+        else:
+            assert gate["status"] == "passed"
+            assert rows == ["passed", "passed", "passed", row_status]
+        last = report["results"][-1]
+        assert last["id"] == diagnostic and last["role"] == "diagnostic"
+        assert {problem["code"] for problem in last["problems"]} == ({code} if code else set())
+        if fault == "mixed_keys":
+            assert requests[-1]["parallel_tool_calls"] is True and requests[-1]["reasoning_effort"] == "max"
+            assert last["problems"][0]["path"] == ["response", "chunks", 3, "choices", 0, "delta"]
+            assert last["problems"][0]["actual"] == ["content", "tool_calls"]
+        assert all(evidence(report, index)["request_sent"] for index in range(4))
+
+
+@pytest.mark.parametrize(("selector", "budget", "option"), [
+    ("streaming.internal_content", 3, "internal"), ("streaming.logprobs", 2, "logprobs"),
+])
+def test_rejected_stream_options_fail_instead_of_skipping(endpoint, selector, budget, option):
+    def reject(handler, req, _n):
+        if option == "logprobs" and not req.get("logprobs"):
+            start, _, _, finish, _ = frames()
+            text = {"choices": [{"index": 0, "delta": {"content": "Plain response"}, "finish_reason": None}]}
+            finish["choices"][0]["finish_reason"] = "stop"
+            return send(handler, raw=sse([start, text, finish]), stream=True)
+        send(handler, 400, {"error": {"type": "invalid_request_error", "message": "synthetic option rejection"}})
+
+    with endpoint(reject) as (access, requests):
+        report = runtime.run_plan(catalog_plan(selector), access, max_requests=budget)
+        assert report["status"] == "failed" and report["stop_reason"] is None
+        assert len(requests) == report["actual_requests"] == budget
+        assert report["results"][0]["status"] == "failed"
+        assert report["results"][0]["problems"][0]["code"] == "http_status_mismatch"
+        assert evidence(report)["request_sent"]
+        if option == "logprobs":
+            assert requests[0]["logprobs"] is True and requests[0]["top_logprobs"] == 20
+            assert report["results"][1]["status"] == "passed"
+        else:
+            assert all(req["stream_options"] == {"include_internal_content": True} for req in requests)
+
+
+@pytest.mark.parametrize("fault", [None, "selected_with_bytes", "selected_null_bytes", "candidate_null_bytes"])
+def test_logprob_token_encoding_is_checked_independently_of_bytes(endpoint, fault):
+    invalid_text = chr(0xD800)
+
+    def responder(handler, req, _n):
+        start, _, _, finish, _ = frames()
+        choice = {"index": 0, "delta": {"content": "café"}, "finish_reason": None}
+        finish["choices"][0]["finish_reason"] = "stop"
+        if req.get("logprobs"):
+            top = [{"token": chr(0x3B1 + i), "logprob": None, "bytes": None} for i in range(20)]
+            entry = {"token": "café", "logprob": -1, "bytes": None, "top_logprobs": top}
+            if fault == "candidate_null_bytes":
+                top[0]["token"] = invalid_text
+            elif fault:
+                entry["token"] = invalid_text
+                if fault == "selected_with_bytes":
+                    entry["bytes"] = [97]
+            choice["logprobs"] = {"content": [entry]}
+            finish["choices"][0]["logprobs"] = {"content": []}
+        send(handler, raw=sse([start, {"choices": [choice]}, finish]), stream=True)
+
+    with endpoint(responder) as (access, requests):
+        report = runtime.run_plan(catalog_plan("streaming.logprobs"), access, max_requests=2)
+        want = "failed" if fault else "passed"
+        assert report["status"] == want and len(requests) == report["actual_requests"] == 2
+        assert [row["status"] for row in report["results"]] == [want, "passed"]
+        response = evidence(report)["response"]
+        assert not response["errors"] and not response["invalid_utf8"]
+        if fault:
+            assert r"\ud800" in response["raw"]
+            entry = response["chunks"][1]["choices"][0]["logprobs"]["content"][0]
+            path = ["response", "chunks", 1, "choices", 0, "logprobs", "content", 0]
+            if fault == "candidate_null_bytes":
+                entry = entry["top_logprobs"][0]
+                path.extend(["top_logprobs", 0])
+            problem, = report["results"][0]["problems"]
+            assert problem["code"] == "stream_logprob_entry_invalid" and problem["path"] == [*path, "token"]
+            assert entry["token"] == invalid_text
 
 
 @pytest.mark.parametrize("done", [False, True])

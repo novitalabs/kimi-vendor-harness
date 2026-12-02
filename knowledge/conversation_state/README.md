@@ -5,9 +5,11 @@ Check history normalization → prompt renderer → id allocation → parser.
 
 - Associate tool results using tool_call_id against the most recent assistant
   tool-call turn; tool result name may be stale and completion order may differ.
-- Compressed history can contain sparse numeric id suffixes. Continue from the
-  maximum suffix, not the number of surviving history calls, when the selected
-  Kimi id contract requires this. Generic OpenAI deployments may use other ids.
+- Compressed history can retain sparse numeric ID suffixes. For IDs that follow
+  the selected Kimi naming convention, use the maximum suffix across all
+  recognized tool names plus one plus the response-local index. Do not count
+  surviving calls or reset the suffix per name. Opaque IDs are still accepted
+  if they do not collide with history.
 - Preserve reasoning/content/tool-call channels and malformed historical
   arguments as required by the checkpoint encoder.
 - Historical Row 18 has two long requests (143/19 replayed messages). They remain
