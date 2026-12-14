@@ -33,6 +33,7 @@
     "items"
   ],
   "properties": {
+    "usage_policy": {"$ref": "capability-profile.schema.json#/properties/contract/properties/usage_policy"},
     "contract": {"$ref": "contract.schema.json"},
     "schema_version": {
       "const": 1

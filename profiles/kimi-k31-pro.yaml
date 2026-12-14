@@ -6,7 +6,7 @@ contract:
   vendor: moonshot
   release: k3.1-pro
   # Version of this reviewed acceptance definition, independent of the engine build.
-  revision: "2026-12-14.1"
+  revision: "2026-12-14.2"
   provenance: sources/provenance.yaml
   case_files:
     - eval/assemble/cases.jsonl
@@ -26,6 +26,10 @@ contract:
     constrain: components/constrain/vectors.jsonl
     assemble: components/assemble/vectors.jsonl
     usage: components/usage/vectors.jsonl
+  usage_policy:
+    default_output_tokens: 131072
+    completion_tokens: pending_channel_prefix
+  suite_source: kimi_vendor_verifier_checkout
   suites: [k3-features, prompt-tokens, params, tool-call-json-schema]
   thinking_items: [工程验收0, 工程验收1, 工程验收3, 工程验收10, 工程验收11, 工程验收12, 工程验收25, 工程验收38, 工程验收58, 工程验收59]
 # Obligations from the official K3.1 vendor contract, not a progress report on

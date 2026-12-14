@@ -43,7 +43,8 @@ items:
   group: feature
   mandatory: true
   entry: wire
-  coverage: wired
+  coverage: partial
+  notes: 省略上限时的短回答只能证明接口接受省略参数。131072 的默认值需要核对实际配置。极短输出的 completion_tokens 可能计入通道起始标记，需单独确认生成长度。
   stage: validate
   witnesses:
   - 工程验收2-01

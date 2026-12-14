@@ -54,6 +54,9 @@ def _suite_verdict(item: dict, suite_results: dict[str, dict]) -> dict[str, Any]
                "official": report.get("official"), "revision": report.get("revision"),
                "comparable": report.get("comparable"), "match": report.get("match"),
                "mode": report.get("mode")}
+    proof = report.get("provenance") or {}
+    summary["invocation_sha256"] = proof.get("invocation_sha256")
+    summary["identity_verified"] = proof.get("verified", False)
     if not report.get("executed") or "official_suite_lfs_unfetched" in codes:
         return {"suite": summary, "verdict": "not_run", "reason": "the suite was resolved but not executed"}
     if not report.get("counts"):
@@ -69,7 +72,14 @@ def _suite_verdict(item: dict, suite_results: dict[str, dict]) -> dict[str, Any]
         return {"suite": summary, "verdict": "partial",
                 "reason": "the suite ran, but this checkout does not collect the sheet's test count, "
                           "so its tally is not comparable to the official result"}
+    if "official_suite_identity_unverified" in codes:
+        return {"suite": summary, "verdict": "partial", "reason": "counts match, but the run identity is unverified"}
+    counts, expected = report["counts"], report.get("official") or {}
     if (report.get("mode") == "official" and report.get("status") == "passed"
+            and proof.get("verified") is True and report.get("revision") == proof.get("expected_revision")
+            and expected and report.get("collected") == sum(counts.values()) == sum(expected.values())
+            and all(counts.get(k, 0) == v for k, v in expected.items())
+            and not report.get("unfetched_lfs")
             and report.get("exit_code") == 0 and not report.get("problems")
             and report.get("comparable") is True and report.get("match") is True):
         return {"suite": summary, "verdict": "passed",
@@ -83,8 +93,8 @@ def item_verdict(item: dict, results_by_case: dict[str, list[dict]], selected: s
     declared = list(item.get("witnesses") or [])
     witnesses = _witness_rows(item, results_by_case, selected)
     missing = [case_id for case_id in declared if case_id not in selected]
-    codes = sorted({problem["code"] for row in witnesses for problem in results_by_case.get(row["case"], [])
-                    if isinstance(problem, dict) and "code" in problem})
+    codes = sorted({problem["code"] for row in witnesses for unit in results_by_case.get(row["case"], [])
+                    for problem in unit.get("problems", [])})
     base = {"id": item["id"], "group": item["group"], "mandatory": item["mandatory"],
             "entry": item["entry"], "coverage": item["coverage"],
             # The stage travels with the verdict so a reader who sees a failure

@@ -333,6 +333,10 @@ def build_plan(cases: list[dict[str, Any]], *, model: str, repeat: int = 1,
             validate_step(step, request, mode=mode)
             if protocol:
                 protocol.validate_step(step, request)
+            if (step.get("omit_token_parameter")
+                    and case["max_output_tokens"] != profile["contract"].get("usage_policy", {}).get("default_output_tokens")):
+                raise ConfigError("case_invalid", "an omitted output limit requires the declared model default",
+                                  path=[case["id"], "max_output_tokens"])
             # n candidates share one HTTP call but can each consume the full
             # cap. Budget the success branch even if a 400 is also legal.
             n = request.get("n", 1)
@@ -367,5 +371,7 @@ def build_plan(cases: list[dict[str, Any]], *, model: str, repeat: int = 1,
             "request_budget": sum(case["planned_requests"] for case in entries),
             "max_output_tokens_budget": output_budget,
             "profile_sha256": canonical_hash(profile), "cases": entries}
+    if policy := profile["contract"].get("usage_policy"):
+        plan["usage_policy"] = policy
     plan["plan_sha256"] = canonical_hash(plan)
     return plan

@@ -104,3 +104,47 @@ def test_failed_selection_is_whole_case_and_does_not_implicitly_retry_service_er
     value = {"results": [{"id": "roundtrip", "status": "passed"}, {"id": "roundtrip", "status": "failed"},
                          {"id": "other", "status": "service_invalid"}, {"id": "observed", "status": "observed"}]}
     assert failed_ids(value) == ["roundtrip"]
+
+
+def test_observation_http_failure_regresses_but_observation_is_never_a_fix():
+    result = compare(report("observed"), report("failed"))
+    assert result["status"] == "failed"
+    assert result["changes"][0]["transition"] == "regressed"
+    assert compare(report("failed"), report("observed"))["changes"][0]["transition"] == "changed_evidence"
+
+
+def test_missing_duplicate_or_relabelled_evidence_never_fixes_an_item():
+    a, b = report("failed"), report("passed")
+    for r, status in ((a, "failed"), (b, "passed")):
+        r.update(contract={"vendor": "fixture"}, repeat=1, planned_requests=1, actual_requests=1,
+                 items=[{"id": "row", "verdict": status, "witnesses": [
+                     {"case": "case", "status": status, "units": {status: 1}}]}])
+    assert compare(a, b)["item_delta"][0]["transition"] == "fixed"
+    for mutations in ([], b["results"] * 2, [dict(b["results"][0], step=1)],
+                      [dict(b["results"][0], repeat=1)], [dict(b["results"][0], status="failed")]):
+        broken = dict(b, results=mutations)
+        result = compare(a, broken)
+        assert result["item_delta"][0]["transition"] != "fixed"
+        assert result["status"] == "incomplete"
+
+
+def test_official_suite_regression_controls_comparison_exit_code():
+    from novita_self_test.contracts import exit_code
+    a, b = report("passed"), report("passed")
+    for r, state in [(a, "passed"), (b, "failed")]:
+        r.update(status="passed", contract={"vendor": "fixture"}, items=[
+            {"id": "external", "verdict": state,
+             "suite": {"suite": "params", "revision": "a"*40, "mode": "official", "status": state}}])
+    result = compare(a, b)
+    assert result["item_delta"][0]["transition"] == "regressed"
+    assert result["candidate_status"] == "passed"
+    assert exit_code(result) == 1
+    b["items"][0]["suite"]["revision"] = "f"*40
+    assert exit_code(compare(a, b)) == 2
+
+
+def test_service_stop_never_replans_the_unexecuted_tail():
+    value = {"status": "failed", "stop_reason": "service_unavailable",
+             "results": [{"id": "direct", "status": "failed"},
+                         {"id": "tail", "status": "not_run"}]}
+    assert failed_ids(value) == []

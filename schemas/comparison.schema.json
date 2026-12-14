@@ -34,6 +34,18 @@
     "endpoint_requests": {
       "const": 0
     },
+    "baseline_status": {"type": ["string", "null"]},
+    "candidate_status": {"type": ["string", "null"]},
+    "summary": {
+      "type": "object", "additionalProperties": false,
+      "required": ["cases", "items", "unchanged_failed", "not_retested"],
+      "properties": {
+        "cases": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+        "items": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+        "unchanged_failed": {"type": "integer", "minimum": 0},
+        "not_retested": {"type": "integer", "minimum": 0}
+      }
+    },
     "baseline_run": {
       "type": "string"
     },
@@ -84,6 +96,7 @@
           "transition": {
             "$ref": "#/$defs/transition"
           },
+          "reason": {"type": ["string", "null"]},
           "candidate_evidence": {
             "type": "array",
             "items": {

@@ -35,6 +35,15 @@
           "properties": {"render": {"type": "null"}},
           "additionalProperties": {"type": "string", "pattern": "^(components|eval)/([a-zA-Z0-9_-]+/)+[a-zA-Z0-9_.-]+[.]jsonl$"}
         },
+        "usage_policy": {
+          "type": "object", "additionalProperties": false,
+          "required": ["default_output_tokens", "completion_tokens"],
+          "properties": {
+            "default_output_tokens": {"type": "integer", "minimum": 1},
+            "completion_tokens": {"enum": ["generated", "pending_channel_prefix"]}
+          }
+        },
+        "suite_source": {"type": "string", "minLength": 1},
         "suites": {"type": "array", "uniqueItems": true, "items": {"enum": ["k3-features", "prompt-tokens", "params", "tool-call-json-schema"]}},
         "thinking_items": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
       }

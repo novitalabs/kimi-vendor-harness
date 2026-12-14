@@ -123,7 +123,7 @@ def test_execute_sets_the_key_in_the_environment_only(tmp_path, monkeypatch):
     report = run_suite("params", checkout=root, service=service(), execute=True)
     assert "sk-live-secret-value-1234" not in " ".join(seen["command"])
     assert seen["env"]["KIMI_API_KEY"] == "sk-live-secret-value-1234"
-    assert report["status"] == "passed"
+    assert report["status"] == "incomplete"  # This synthetic checkout has no Git identity.
     assert report["match"] is True
     assert report["counts"] == {"passed": 19}
 
@@ -351,11 +351,13 @@ def test_a_suite_backed_row_relays_the_suite_failure():
     assert verdict["suite"]["revision"] == "28399351e2"
 
 
-def test_a_comparable_pass_is_reported_as_passed():
+def test_a_comparable_pass_requires_confirmed_provenance():
     from novita_self_test.item_rollup import item_verdict
 
     report = _report(status="passed", problems=[], comparable=True, match=True,
                      counts={"passed": 75}, collected=75, exit_code=0)
+    assert item_verdict(_item(), {}, set(), {"prompt-tokens": report})["verdict"] == "blocked"
+    report.update(revision=PIN, provenance={"verified": True, "expected_revision": PIN})
     assert item_verdict(_item(), {}, set(), {"prompt-tokens": report})["verdict"] == "passed"
 
 
@@ -368,6 +370,7 @@ def test_an_inconsistent_suite_result_cannot_certify_a_row(change):
 
     report = _report(status="passed", problems=[], comparable=True, match=True,
                      counts={"passed": 75}, collected=75, exit_code=0)
+    report.update(revision=PIN, provenance={"verified": True, "expected_revision": PIN})
     report.update(change)
     assert item_verdict(_item(), {}, set(), {"prompt-tokens": report})["verdict"] == "blocked"
 
@@ -396,7 +399,8 @@ def test_saved_suite_relay_requires_a_successful_official_run(tmp_path, monkeypa
             outcome, b"19 passed")
         return subprocess.CompletedProcess(command, 0, summary + b" in 0.1s\n", b"")
 
-    monkeypatch.setattr("novita_self_test.suite.checkout_revision", lambda root: "2839935")
+    monkeypatch.setattr("novita_self_test.suite.checkout_revision", lambda root: PIN)
+    monkeypatch.setattr("novita_self_test.suite.checkout_clean", lambda root: True)
     monkeypatch.setattr("novita_self_test.suite.collect_breakdown", lambda *a, **k: None)
     monkeypatch.setattr("novita_self_test.suite.subprocess.run", fake_pytest)
     report = run_suite("params", checkout=root, service=service(), execute=True,
@@ -441,3 +445,48 @@ def test_a_handwritten_report_cannot_be_relayed(tmp_path):
     with pytest.raises(ConfigError) as caught:
         load_suite_report(payload)
     assert caught.value.code == "official_suite_report_invalid"
+
+
+PIN = "28399351e21dfb5ed94d509c7fb1874b1fea7d20"
+
+
+@pytest.mark.parametrize("revision,clean,args,expected", [
+    (PIN, True, [], "passed"),
+    (PIN, True, ["--color=no"], "passed"),
+    (None, True, [], "incomplete"),
+    ("f" * 40, True, [], "incomplete"),
+    (PIN, False, [], "incomplete"),
+    (PIN, None, [], "incomplete"),
+    (PIN, True, ["-k", "only_a_subset"], "incomplete"),
+])
+def test_count_alone_cannot_confirm_official_run(tmp_path, monkeypatch, revision, clean, args, expected):
+    from novita_self_test.item_rollup import item_verdict
+
+    root = checkout(tmp_path, "tests/params")
+    monkeypatch.setattr("novita_self_test.suite.checkout_revision", lambda _: revision)
+    monkeypatch.setattr("novita_self_test.suite.checkout_clean", lambda _: clean)
+    monkeypatch.setattr("novita_self_test.suite.collect_breakdown", lambda *a, **k: None)
+    monkeypatch.setattr("novita_self_test.suite.subprocess.run",
+                        lambda command, **kw: subprocess.CompletedProcess(command, 0, b"19 passed in 1s", b""))
+    r = run_suite("params", checkout=root, service=service(), execute=True, extra=args)
+    assert r["status"] == expected and r["match"] is True
+    assert r["provenance"]["verified"] is (expected == "passed")
+    row = item_verdict(_item(method="KVV:params"), {}, set(), {"params": r})
+    assert row["verdict"] == ("passed" if expected == "passed" else "partial")
+    validate_contract(r, "official-suite.schema.json")
+
+
+def test_imported_suite_must_match_its_command_and_authority(monkeypatch, tmp_path):
+    from novita_self_test.suite import verify_suite_binding
+    from novita_self_test.model_contract import load_profile
+    from novita_self_test.config import workspace_root
+    root = checkout(tmp_path, "tests/params")
+    monkeypatch.setattr("novita_self_test.suite.checkout_revision", lambda _: PIN)
+    monkeypatch.setattr("novita_self_test.suite.checkout_clean", lambda _: True)
+    r = run_suite("params", checkout=root, service=service())
+    profile = load_profile(service().model_family)
+    verify_suite_binding(r, service(), profile, workspace_root())
+    for change in ({"revision": "f"*40}, {"command": r["command"] + ["-k", "subset"]},
+                   {"official": {"passed": 2}}):
+        with pytest.raises(ConfigError, match="provenance"):
+            verify_suite_binding({**r, **change}, service(), profile, workspace_root())

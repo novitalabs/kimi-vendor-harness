@@ -31,6 +31,21 @@
     "note"
   ],
   "properties": {
+    "provenance": {
+      "type": "object", "additionalProperties": false,
+      "required": ["expected_revision", "revision_verified", "working_tree_clean", "arguments_verified",
+                   "dataset_verified", "target_verified", "verified", "invocation_sha256"],
+      "properties": {
+        "expected_revision": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+        "revision_verified": {"type": "boolean"},
+        "working_tree_clean": {"type": ["boolean","null"]},
+        "arguments_verified": {"type": "boolean"},
+        "dataset_verified": {"type": "boolean"},
+        "target_verified": {"type": "boolean"},
+        "verified": {"type": "boolean"},
+        "invocation_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }
+    },
     "contract": {"$ref": "contract.schema.json"},
     "service_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "schema_version": {
@@ -103,11 +118,7 @@
       "type": "null"
     },
     "status": {
-      "enum": [
-        "passed",
-        "failed",
-        "blocked"
-      ]
+      "enum": ["passed", "failed", "blocked", "incomplete"]
     },
     "problems": {
       "type": "array",

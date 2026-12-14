@@ -437,6 +437,7 @@
               "null"
             ]
           },
+          "provenance": {"$ref": "official-suite.schema.json#/properties/provenance"},
           "breakdown": {
             "type": [
               "object",

@@ -1,10 +1,12 @@
 """Offline comparisons/retest selection: no network, retries or stale-plan reuse."""
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 
 from .config import ConfigError, canonical_hash, strict_json
 from .contracts import SCHEMA_VERSION, validate_contract
+from .item_rollup import case_status
 
 
 def scenario_identity(case: dict, plan: dict) -> str:
@@ -32,14 +34,9 @@ def load_report(path: Path) -> dict:
 
 
 def failed_ids(report: dict) -> list[str]:
-    if report.get("status") in {"service_invalid", "execution_invalid"}:
+    if report.get("stop_reason") or report.get("status") in {"service_invalid", "execution_invalid"}:
         return []  # Resolve invalid execution first; don't turn its tail into retries.
     return sorted({row["id"] for row in report["results"] if row["status"] in {"failed", "inconclusive", "not_run"}})
-
-
-def _case_status(rows: list[dict]) -> str:
-    statuses = {row["status"] for row in rows}
-    return next((status for status in ("service_invalid", "execution_invalid", "failed", "contract_unknown", "unsupported", "not_run", "inconclusive", "observed") if status in statuses), "passed")
 
 
 def unit_key(row: dict) -> tuple:
@@ -49,7 +46,7 @@ def unit_key(row: dict) -> tuple:
 def _transition(before: dict, after: dict) -> str:
     if before["status"] == "failed" and after["status"] == "passed":
         return "fixed"
-    if before["status"] == "passed" and after["status"] == "failed":
+    if before["status"] in {"passed", "observed"} and after["status"] == "failed":
         return "regressed"
     codes = lambda row: sorted(problem["code"] for problem in row.get("problems", []))
     return "unchanged" if before["status"] == after["status"] and codes(before) == codes(after) else "changed_evidence"
@@ -113,84 +110,127 @@ def target_delta(baseline: dict, candidate: dict) -> dict:
                         if changed else "No declared engine change between the two runs.")}
 
 
-def _same_item_evidence(baseline: dict, candidate: dict, left: dict, right: dict) -> bool:
-    """An unchanged row id alone cannot prove the same checks were run."""
-    if not baseline.get("contract"):
-        return True  # Preserve historical comparison semantics for two legacy reports.
+def _same_item_evidence(baseline: dict, candidate: dict, left: dict, right: dict, comparable: set[str]) -> bool:
     if left.get("suite") or right.get("suite"):
         a, b = left.get("suite") or {}, right.get("suite") or {}
-        return bool(a.get("revision")) and all(a.get(k) == b.get(k) for k in ("suite", "revision", "mode"))
-    witnesses = {w["case"] for w in left.get("witnesses", [])}
-    return (witnesses == {w["case"] for w in right.get("witnesses", [])}
-            and baseline.get("repeat") == candidate.get("repeat")
-            and all(baseline.get("scenario_sha256", {}).get(key)
-                    and baseline["scenario_sha256"][key] == candidate.get("scenario_sha256", {}).get(key)
-                    for key in witnesses))
+        return (bool(a.get("revision")) and a.get("mode") == "official"
+                and a.get("identity_verified", True) and b.get("identity_verified", True)
+                and all(a.get(k) == b.get(k) for k in ("suite", "revision", "mode", "invocation_sha256")))
+    if not baseline.get("contract"):
+        return True  # Legacy, unbound reports had no witness bindings.
+    ids = {w["case"] for w in left.get("witnesses", [])}
+    return bool(ids) and ids <= comparable and ids == {w["case"] for w in right.get("witnesses", [])}
 
 
-def item_delta(baseline: dict, candidate: dict) -> list[dict]:
-    """Requirement-row movement, listed so a partial fix is not read as a fix."""
+def item_delta(baseline: dict, candidate: dict, comparable: set[str] | None = None) -> list[dict]:
+    """An item may claim a fix only when each witness can be compared."""
     if not same_contract(baseline, candidate):
         return []
+    if comparable is None:
+        comparable = _comparable_cases(_changes(baseline, candidate, "all")) if baseline.get("contract") else set()
     before = {row["id"]: row for row in baseline.get("items") or []}
     after = {row["id"]: row for row in candidate.get("items") or []}
     rows = []
     for item_id in sorted(set(before) & set(after)):
-        left, right = before[item_id].get("verdict"), after[item_id].get("verdict")
+        a, b = before[item_id], after[item_id]
+        left, right = a["verdict"], b["verdict"]
         if left == right:
             continue
-        # A changed case (or a different witness subset) cannot establish a
-        # fix merely because the local requirement id is still the same.
-        comparable = _same_item_evidence(baseline, candidate, before[item_id], after[item_id])
+        matched = _same_item_evidence(baseline, candidate, a, b, comparable)
         rows.append({"id": item_id, "before": left, "after": right,
-                     "transition": "fixed" if comparable and left == "failed" and right == "passed"
-                     else "regressed" if comparable and left in {"passed", "observed"} and right == "failed"
+                     "transition": "fixed" if matched and left == "failed" and right == "passed"
+                     else "regressed" if matched and left in {"passed", "observed"} and right == "failed"
                      else "changed_evidence"})
     return rows
+
+
+def _index(report: dict) -> tuple[dict, set[str]]:
+    groups = {}
+    for row in report["results"]:
+        groups.setdefault(row["id"], []).append(row)
+    invalid = set()
+    for key, rows in groups.items():
+        if (len({unit_key(r) for r in rows}) != len(rows)
+                or any(any(type(r.get(k)) is not int or r[k] < 0 for k in ("repeat", "group", "step"))
+                       or r.get("mode") not in {"stream", "nonstream"} for r in rows)):
+            invalid.add(key)
+        if "repeat" in report and (len(rows) < report["repeat"]
+                                   or {r.get("repeat") for r in rows} != set(range(report["repeat"]))):
+            invalid.add(key)
+    # Compare the saved rollup to the actual units. A stale summary cannot certify a repair.
+    for item in report.get("items", []):
+        for w in item.get("witnesses", []):
+            key = w["case"]
+            rows = groups.get(key, [])
+            if (not rows or ("status" in w and w["status"] != case_status(rows))
+                    or ("units" in w and w["units"] != dict(Counter(r["status"] for r in rows)))):
+                invalid.add(key)
+    return groups, invalid
+
+
+def _changes(baseline: dict, candidate: dict, scope: str) -> list[dict]:
+    left, invalid_left = _index(baseline)
+    right, invalid_right = _index(candidate)
+    changes = []
+    ids = set(right) | set(candidate.get("scenario_sha256", {})) | invalid_right
+    if scope == "all":
+        ids.update(set(left) | set(baseline.get("scenario_sha256", {})) | invalid_left)
+    for key in sorted(ids):
+        a, b = left.get(key, []), right.get(key, [])
+        indexed_a, indexed_b = {unit_key(row): row for row in a}, {unit_key(row): row for row in b}
+        reason = None
+        if not same_contract(baseline, candidate):
+            reason = "contract_or_dialect"
+        elif not a or not b:
+            reason = "missing_results"
+        elif key in invalid_left or key in invalid_right or indexed_a.keys() != indexed_b.keys():
+            reason = "unit_mismatch"
+        elif (not baseline.get("scenario_sha256", {}).get(key)
+              or baseline["scenario_sha256"][key] != candidate.get("scenario_sha256", {}).get(key)):
+            reason = "scenario_changed"
+        units = []
+        if reason is None:
+            for coord in sorted(indexed_a):
+                before, after = indexed_a[coord], indexed_b[coord]
+                units.append({"repeat": coord[0], "group": coord[1], "step": coord[2], "mode": coord[3],
+                              "before": before["status"], "after": after["status"], "transition": _transition(before, after),
+                              "before_codes": sorted(p["code"] for p in before.get("problems", [])),
+                              "after_codes": sorted(p["code"] for p in after.get("problems", []))})
+        transitions = {unit["transition"] for unit in units}
+        transition = ("not_comparable" if reason else "regressed" if "regressed" in transitions
+                      else "fixed" if case_status(a) == "failed" and case_status(b) == "passed"
+                      else "changed_evidence" if transitions - {"unchanged"} else "unchanged")
+        changes.append({"id": key, "before": case_status(a) if a else None, "after": case_status(b) if b else None,
+                        "transition": transition, "units": units, "reason": reason,
+                        "candidate_evidence": [row["evidence"] for row in b if "evidence" in row]})
+    return changes
+
+
+def _comparable_cases(changes: list[dict]) -> set[str]:
+    return {c["id"] for c in changes if c["transition"] != "not_comparable"}
 
 
 def compare(baseline: dict, candidate: dict, *, scope: str = "all") -> dict:
     if scope not in {"all", "candidate"}:
         raise ConfigError("comparison_scope_invalid", "comparison scope must be all or candidate")
-    left, right = {}, {}
-    for target, report in ((left, baseline), (right, candidate)):
-        for row in report["results"]:
-            target.setdefault(row["id"], []).append(row)
-    changes = []
-    ids = set(right) if scope == "candidate" else set(left) | set(right)
-    for id in sorted(ids):
-        a, b = left.get(id, []), right.get(id, [])
-        indexed_a, indexed_b = {unit_key(row): row for row in a}, {unit_key(row): row for row in b}
-        coordinates_valid = all(all(type(row.get(key)) is int and row[key] >= 0 for key in ("repeat", "group", "step"))
-                                and row.get("mode") in {"stream", "nonstream"} for row in [*a, *b])
-        comparable = (same_contract(baseline, candidate) and bool(a and b) and coordinates_valid
-                      and len(indexed_a) == len(a) and len(indexed_b) == len(b)
-                      and indexed_a.keys() == indexed_b.keys()
-                      and baseline.get("scenario_sha256", {}).get(id) is not None
-                      and baseline["scenario_sha256"][id] == candidate.get("scenario_sha256", {}).get(id))
-        units = []
-        if comparable:
-            for key in sorted(indexed_a):
-                before, after = indexed_a[key], indexed_b[key]
-                units.append({"repeat": key[0], "group": key[1], "step": key[2], "mode": key[3],
-                              "before": before["status"], "after": after["status"], "transition": _transition(before, after),
-                              "before_codes": sorted(p["code"] for p in before.get("problems", [])),
-                              "after_codes": sorted(p["code"] for p in after.get("problems", []))})
-        transitions = {unit["transition"] for unit in units}
-        transition = ("not_comparable" if not comparable else "regressed" if "regressed" in transitions
-                      else "fixed" if _case_status(a) == "failed" and _case_status(b) == "passed"
-                      else "changed_evidence" if transitions - {"unchanged"} else "unchanged")
-        changes.append({"id": id, "before": _case_status(a) if a else None, "after": _case_status(b) if b else None,
-                        "transition": transition, "units": units,
-                        "candidate_evidence": [row["evidence"] for row in b if "evidence" in row]})
-    invalid_statuses = {"service_invalid", "execution_invalid", "contract_unknown", "unsupported", "not_run", "inconclusive"}
-    incomplete = not changes or any(row["transition"] == "not_comparable"
-                                  or any(unit["before"] in invalid_statuses or unit["after"] in invalid_statuses for unit in row["units"])
-                                  for row in changes)
-    comparison_status = "failed" if any(row["transition"] == "regressed" for row in changes) else "incomplete" if incomplete else "passed"
-    return {"schema_version": SCHEMA_VERSION, "kind": "report_comparison", "status": comparison_status, "endpoint_requests": 0,
+    changes = _changes(baseline, candidate, scope)
+    items = item_delta(baseline, candidate, _comparable_cases(changes))
+    external = {i["id"] for r in (baseline, candidate) for i in r.get("items", []) if i.get("suite")}
+    uncertain = {"service_invalid", "execution_invalid", "contract_unknown", "unsupported", "not_run", "inconclusive"}
+    incomplete = (not changes or any(row["transition"] == "not_comparable"
+                   or any(unit["before"] in uncertain or unit["after"] in uncertain for unit in row["units"])
+                   for row in changes)
+                   or any(row["id"] in external and row["transition"] == "changed_evidence" for row in items))
+    regressed = any(row["transition"] == "regressed" for row in changes + items)
+    status = "failed" if regressed else "incomplete" if incomplete else "passed"
+    omitted = sorted({r["id"] for r in baseline["results"]} - {r["id"] for r in candidate["results"]})
+    return {"schema_version": SCHEMA_VERSION, "kind": "report_comparison", "status": status, "endpoint_requests": 0,
             "baseline_run": baseline["run_dir"], "candidate_run": candidate["run_dir"], "changes": changes,
-            "target_delta": target_delta(baseline, candidate), "item_delta": item_delta(baseline, candidate),
-            "scope": scope, "not_retested": sorted(set(left) - set(right)),
-            "retest_case_ids": failed_ids(candidate),
-            "warning": "Comparison status is not candidate acceptance. Inspect unit transitions; unchanged failures remain failures. Different target revisions need a new plan. No tests were rerun."}
+            "baseline_status": baseline.get("status"), "candidate_status": candidate.get("status"),
+            "summary": {"cases": dict(Counter(x["transition"] for x in changes)),
+                        "items": dict(Counter(x["transition"] for x in items)),
+                        "unchanged_failed": sum(x["transition"] == "unchanged" and x["after"] == "failed" for x in changes),
+                        "not_retested": len(omitted)},
+            "target_delta": target_delta(baseline, candidate), "item_delta": items,
+            "scope": scope, "not_retested": omitted, "retest_case_ids": failed_ids(candidate),
+            "warning": "Comparison covers regressions only. Check candidate_status and remaining failures separately. No tests were rerun."}

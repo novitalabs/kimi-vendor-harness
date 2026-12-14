@@ -215,3 +215,10 @@ def test_registry_rejects_a_document_source_that_is_not_pinned(tmp_path):
     report = validate_report("kimi-k31-pro", root=tmp_path)
     assert report["status"] == "failed"
     assert any("provenance" in problem["message"] for problem in report["problems"])
+
+
+def test_error_codes_come_from_witness_problems_and_are_distinct(documents):
+    units = [{"id": "工程验收1-01", "status": "failed",
+              "problems": [{"code": c} for c in ["http_status_mismatch", "response_invalid"]]}] * 2
+    row = verdict_for(documents, "工程验收1", units, ["工程验收1-01"])
+    assert row["codes"] == ["http_status_mismatch", "response_invalid"]

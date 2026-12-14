@@ -25,8 +25,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from .config import ConfigError, ServiceAccess, canonical_hash, redact
-from .model_contract import DEFAULT_MODEL, identity, load_profile
+from .config import ConfigError, ServiceAccess, canonical_hash, redact, safe_path, strict_json, workspace_root
+from .model_contract import DEFAULT_MODEL, identity, load_profile, read_yaml
 from .protocols import check_mode, resolve_protocol
 from .contracts import SCHEMA_VERSION, issue
 
@@ -95,19 +95,17 @@ def load_suite_report(path: Path) -> dict[str, Any]:
     a hand-written object could claim any verdict, so the kind is checked and
     the payload is validated against the same contract before it is relayed.
     """
-    import json
-
     from .contracts import validate_contract
 
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        value = strict_json(path.read_text(encoding="utf-8"), reject_duplicates=True)
     except (OSError, ValueError) as exc:
         raise ConfigError("official_suite_report_invalid",
                           f"cannot read suite report: {path}") from exc
     if not isinstance(value, dict) or value.get("kind") != "official_suite":
         raise ConfigError("official_suite_report_invalid",
                           "a suite report must have kind 'official_suite'",
-                          expected="official_suite", actual=(value or {}).get("kind"), path=["suite_report"])
+                          expected="official_suite", actual=value.get("kind") if isinstance(value, dict) else None, path=["suite_report"])
     validate_contract(value, "official-suite.schema.json")
     return value
 
@@ -185,7 +183,7 @@ def check_checkout(checkout: Path, definition: dict[str, Any]) -> Path:
 
 
 def _git(args: list[str], *, cwd: Path):
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, timeout=10, check=False)
+    return subprocess.run(["git", "--no-optional-locks", *args], cwd=cwd, capture_output=True, timeout=10, check=False)
 
 
 def checkout_revision(root: Path) -> str | None:
@@ -206,6 +204,59 @@ def checkout_revision(root: Path) -> str | None:
     return revision or None
 
 
+def checkout_clean(root: Path) -> bool | None:
+    """Only a checkout root without tracked, staged or untracked changes is clean."""
+    try:
+        prefix = _git(["rev-parse", "--show-prefix"], cwd=root)
+        if prefix.returncode or prefix.stdout.strip():
+            return None
+        status = _git(["status", "--porcelain=v1", "--untracked-files=normal",
+                       "--ignore-submodules=none"], cwd=root)
+        return not status.stdout if status.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def suite_pin(profile: dict, root: Path | None = None) -> str:
+    binding = profile["contract"]
+    registry = read_yaml(safe_path(root or workspace_root(), binding["provenance"]))
+    selected = registry.get("sources", {}).get(binding.get("suite_source"), {})
+    if (not isinstance(selected, dict) or selected.get("kind") != "official_suite_checkout"
+            or not re.fullmatch(r"[0-9a-f]{40}", str(selected.get("commit", "")))):
+        raise ConfigError("profile_invalid", "registered suites need a pinned verifier checkout")
+    return selected["commit"]
+
+
+def suite_provenance(report: dict, service: ServiceAccess, pin: str, clean: bool | None) -> dict:
+    """Reconstruct the official command. Only presentation switches may differ."""
+    definition = load_suite(report["suite"])
+    expected = build_command(Path(report["checkout"]), definition, service)[1:]
+    actual = report["command"][1:]
+    suffix = actual[len(expected):]
+    display = {"-v", "-vv", "--verbose", "--color=yes", "--color=no", "--color=auto",
+               "--tb=long", "--tb=short", "--tb=auto", "--tb=line", "--tb=no", "--tb=native"}
+    target = (report.get("service_sha256") == canonical_hash(service.public_dict())
+              and actual[:len(expected)] == expected and report["target"] == definition["target"])
+    arguments = target and all(a in display for a in suffix) and report["mode"] == "official"
+    revision = report.get("revision") == pin
+    dataset = clean is True and revision and not report.get("unfetched_lfs")
+    invocation = {"suite": report["suite"], "target": definition["target"], "pin": pin,
+                  "args": definition["args"], "think_mode": service.think_mode, "mode": report["mode"]}
+    return {"expected_revision": pin, "revision_verified": revision, "working_tree_clean": clean,
+            "arguments_verified": arguments, "target_verified": target, "dataset_verified": dataset,
+            "verified": arguments and dataset, "invocation_sha256": canonical_hash(invocation)}
+
+
+def verify_suite_binding(report: dict, service: ServiceAccess, profile: dict, root: Path) -> None:
+    """A saved count cannot attest to a different checkout or invocation."""
+    proof = report.get("provenance")
+    if proof is None:  # Legacy evidence can be read but cannot be promoted.
+        return
+    expected = suite_provenance(report, service, suite_pin(profile, root), proof["working_tree_clean"])
+    if proof != expected or report["official"] != load_suite(report["suite"])["official"]:
+        raise ConfigError("official_suite_report_invalid", "suite provenance differs from its target or pinned command")
+
+
 def collect_breakdown(root: Path, definition: dict[str, Any],
                        python: str = "python") -> dict[str, int] | None:
     """How many collected tests actually reach the endpoint. Zero traffic.
@@ -215,7 +266,8 @@ def collect_breakdown(root: Path, definition: dict[str, Any],
     """
     argv = [python, "-m", "pytest", definition["target"], "-o", "addopts=", "-q", "--collect-only"]
     try:
-        completed = subprocess.run(argv, cwd=root, capture_output=True, timeout=120, check=False)
+        completed = subprocess.run(argv, cwd=root, capture_output=True, timeout=120, check=False,
+                                   env={k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"})
     except (OSError, subprocess.SubprocessError):
         return None
     text = (completed.stdout + completed.stderr).decode("utf-8", errors="replace")
@@ -277,6 +329,8 @@ def run_suite(name: str, *, checkout: Path, service: ServiceAccess, execute: boo
         raise ConfigError("official_suite_unknown", f"{name} is not bound to {service.model_family}")
     check_mode(resolve_protocol(profile["authority"]["stream_protocol"]), service.think_mode)
     root = check_checkout(checkout, definition)
+    pin = suite_pin(profile)
+    initial_clean = checkout_clean(root)
     stragglers = unfetched_lfs(root)
     run_extra = [*(extra or []), *(deselect_args(definition) if endpoint_only else [])]
     command = build_command(root, definition, service, python=python, extra=run_extra)
@@ -294,6 +348,7 @@ def run_suite(name: str, *, checkout: Path, service: ServiceAccess, execute: boo
         "note": "Counts come from the official suite itself; this repository does not score it. "
                 "endpoint_requests is unknown because the suite owns its own traffic.",
     }
+    report["provenance"] = suite_provenance(report, service, pin, initial_clean)
     if stragglers:
         # A low count from an unfetched checkout measures the checkout, not the
         # deployment. Refuse rather than run and report a misleading number.
@@ -311,6 +366,7 @@ def run_suite(name: str, *, checkout: Path, service: ServiceAccess, execute: boo
         return redact(report)
     report["breakdown"] = collect_breakdown(root, definition, python=python)
     environment = {**os.environ}
+    environment.pop("PYTEST_ADDOPTS", None)
     if secret := service.credential():
         # pytest echoes its argv into the process table; the key goes through
         # the environment the suite already reads.
@@ -323,6 +379,10 @@ def run_suite(name: str, *, checkout: Path, service: ServiceAccess, execute: boo
                       problems=[issue("official_suite_timeout", "suite exceeded its time limit",
                                       expected=timeout, actual=None, path=["suite", "timeout"])])
         return redact(report)
+    clean = initial_clean
+    if initial_clean is True and (checkout_revision(root) != report["revision"] or checkout_clean(root) is not True):
+        clean = False
+    report["provenance"] = suite_provenance(report, service, pin, clean)
     output = (completed.stdout + completed.stderr)[-MAX_OUTPUT_BYTES:].decode("utf-8", errors="replace")
     report["exit_code"] = completed.returncode
     try:
@@ -330,7 +390,7 @@ def run_suite(name: str, *, checkout: Path, service: ServiceAccess, execute: boo
     except ConfigError as exc:
         report.update(status="failed", tail=output[-2000:],
                       problems=[issue(exc.code, str(exc), path=["suite", "output"])])
-        return redact(report)
+        return redact(report, secret or "")
     report["counts"] = counts
     expected = definition["official"]
     collected = sum(counts.values())
@@ -362,4 +422,9 @@ def run_suite(name: str, *, checkout: Path, service: ServiceAccess, execute: boo
                               expected=official_total, actual=collected, path=["suite", "counts"]))
     report["problems"] = problems
     report["status"] = "failed" if problems else "passed"
-    return redact(report)
+    if not problems and not report["provenance"]["verified"]:
+        report["status"] = "incomplete"
+        problems.append(issue("official_suite_identity_unverified",
+                              "tally matched but the official checkout or invocation is unverified",
+                              path=["suite", "provenance"]))
+    return redact(report, secret or "")

@@ -566,3 +566,33 @@ def test_stream_index_above_requested_n_is_still_invalid():
     # and missing-DONE diagnostics follow. The index error must still lead.
     assert [error.code for error in reply.errors][0] == "choice_index_invalid"
     assert "choice_index_invalid" in {error.code for error in reply.errors}
+
+
+@pytest.mark.parametrize("policy,reasoning,count,content,status,code", [
+    ("pending_channel_prefix", "r", 1, "", "inconclusive", "generation_cap_unconfirmed"),
+    ("generated", "r", 1, "", "failed", "completion_cap_exceeded"),
+    ("pending_channel_prefix", "r", 2, "", "failed", "completion_cap_exceeded"),
+    ("pending_channel_prefix", "r", 1, "public", "failed", "completion_cap_exceeded"),
+    ("pending_channel_prefix", "", 1, "", "failed", "completion_cap_exceeded"),
+])
+def test_usage_prefix_requires_positive_evidence(policy, reasoning, count, content, status, code):
+    response = completion(content, finish="length", usage={
+        "prompt_tokens": 91, "completion_tokens": 4, "total_tokens": 95,
+        "completion_tokens_details": {"reasoning_tokens": count}})
+    response["choices"][0]["message"]["reasoning_content"] = reasoning
+    reply = parse_reply(200, json.dumps(response), stream=False)
+    expect = {"status": 200, "usage": True, "max_completion_tokens": 1,
+              "allow_truncation": True, "completion_accounting": policy}
+    issues = assert_reply(reply, expect, [])
+    assert [p["code"] for p in issues] == [code]
+    assert runtime._outcome(reply, expect, issues) == (status, None)
+    assert reply.usage["completion_tokens"] == 4
+
+
+def test_default_limit_is_partial_even_when_both_probes_succeed():
+    from novita_self_test.item_rollup import item_verdict
+    from novita_self_test.requirements import load_documents
+    item = next(it for d in load_documents("kimi-k31-pro") for it in d["items"] if it["id"] == "工程验收2")
+    rows = {w: [{"status": "passed"}] for w in item["witnesses"]}
+    assert item["mandatory"]
+    assert item_verdict(item, rows, set(rows))["verdict"] == "partial"

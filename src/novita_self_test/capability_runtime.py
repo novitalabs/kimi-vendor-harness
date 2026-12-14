@@ -635,7 +635,19 @@ def _assert_expectation(reply: Reply, expect: dict[str, Any], previous: list[Rep
         if all(type(usage.get(key)) is int for key in ("prompt_tokens", "completion_tokens", "total_tokens")) and usage["total_tokens"] != usage["prompt_tokens"] + usage["completion_tokens"]:
             add("usage_total_mismatch", "usage total != prompt + completion")
         if "max_completion_tokens" in expect and type(usage.get("completion_tokens")) is int and usage["completion_tokens"] > expect["max_completion_tokens"]:
-            add("completion_cap_exceeded", "completion usage exceeds selected output cap", expect["max_completion_tokens"], usage["completion_tokens"])
+            cap = expect["max_completion_tokens"]
+            details = usage.get("completion_tokens_details")
+            reasoning = details.get("reasoning_tokens") if isinstance(details, dict) else None
+            # Some contracts charge the opening channel to very short completions.
+            # Never subtract a guessed number of tokens or certify a cap from this count.
+            if (expect.get("completion_accounting") == "pending_channel_prefix"
+                    and reply.finish_reason == "length" and type(reasoning) is int and reasoning == cap
+                    and reply.reasoning and not reply.content and not reply.calls):
+                add("generation_cap_unconfirmed", "reported completion may include channel tokens",
+                    cap, {"completion_tokens": usage["completion_tokens"], "reasoning_tokens": reasoning},
+                    ["usage", "completion_tokens"])
+            else:
+                add("completion_cap_exceeded", "completion usage exceeds selected output cap", cap, usage["completion_tokens"])
         if "prompt_tokens" in expect:
             actual = usage.get("prompt_tokens")
             lower = expect["prompt_tokens"]
@@ -743,7 +755,7 @@ def _outcome(reply: Reply, expect: dict[str, Any], problems: list[dict[str, Any]
             return "failed", failure
         return "execution_invalid", failure
     uncertain = reply.incomplete or reply.finish_reason in protocol.abnormal_endings or (reply.finish_reason == "length" and not expect.get("allow_truncation") and expect.get("finish_reason") != "length") or (reply.finish_reason == "content_filter" and expect.get("finish_reason") != "content_filter")
-    unconfirmed = {"stream_scenario_unobserved", "rejection_cause_unconfirmed"}
+    unconfirmed = {"stream_scenario_unobserved", "rejection_cause_unconfirmed", "generation_cap_unconfirmed"}
     missing_witness = any(problem["code"] in unconfirmed for problem in problems)
     incomplete_codes = {"response_incomplete", "output_truncated", "generation_filtered", "generation_interrupted"} | unconfirmed
     if (uncertain or missing_witness) and all(problem["code"] in incomplete_codes for problem in problems):
@@ -757,7 +769,8 @@ def _suite_row(report: dict[str, Any]) -> dict[str, Any]:
             "revision": report.get("revision"), "counts": report.get("counts"),
             "official": report.get("official"), "collected": report.get("collected"),
             "comparable": report.get("comparable"), "match": report.get("match"),
-            "breakdown": report.get("breakdown")}
+            "breakdown": report.get("breakdown"),
+            **({"provenance": report["provenance"]} if report.get("provenance") else {})}
 
 
 def run_plan(plan: dict[str, Any], service: ServiceAccess, *, max_requests: int,
@@ -792,13 +805,18 @@ def run_plan(plan: dict[str, Any], service: ServiceAccess, *, max_requests: int,
         prepared = prepare_steps(plan, service, root)
     suite_results: dict[str, dict[str, Any]] = {}
     if suite_reports:
-        enabled = load_profile(plan["model"], root)["contract"]["suites"]
+        from .suite import verify_suite_binding
+
+        profile = load_profile(plan["model"], root)
+        enabled = profile["contract"]["suites"]
         for supplied in suite_reports:
             name = supplied.get("suite")
             if (supplied.get("kind") != "official_suite" or name not in enabled or name in suite_results
                     or not plan.get("contract") or supplied.get("contract") != plan["contract"]
                     or supplied.get("service_sha256") != canonical_hash(service.public_dict())):
                 raise ConfigError("official_suite_report_invalid", "suite needs a unique matching contract and target")
+            validate_contract(supplied, "official-suite.schema.json")
+            verify_suite_binding(supplied, service, profile, root)
             suite_results[name] = supplied
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     directory = results_root(root) / plan["model"] / f"{stamp}-{os.urandom(4).hex()}"

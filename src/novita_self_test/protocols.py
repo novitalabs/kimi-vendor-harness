@@ -24,7 +24,8 @@ class ChatProtocol:
         binding = profile["contract"]
         if (profile["authority"]["thinking_dialect"] != "none" or profile["efforts"]
                 or binding["suites"] or {"thinking", "parse"} & binding["components"].keys()
-                or binding.get("thinking_items")):
+                or binding.get("thinking_items")
+                or binding.get("usage_policy", {}).get("completion_tokens") == "pending_channel_prefix"):
             raise ConfigError("profile_invalid", f"{self.name} has no Kimi-specific extensions")
 
     def validate_step(self, step: dict, request: dict) -> None:

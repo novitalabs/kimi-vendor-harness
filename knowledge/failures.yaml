@@ -146,6 +146,9 @@ codes:
   - code: finish_reason_missing
     family: wire
     stage: assemble
+  - code: generation_cap_unconfirmed
+    family: problem
+    stage: usage
   - code: generation_filtered
     family: problem
     stage: sample
@@ -579,6 +582,9 @@ codes:
     family: problem
     stage: authoring
   - code: official_suite_not_comparable
+    family: problem
+    stage: authoring
+  - code: official_suite_identity_unverified
     family: problem
     stage: authoring
   - code: official_suite_report_invalid

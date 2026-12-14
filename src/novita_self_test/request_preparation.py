@@ -77,6 +77,8 @@ def prepare_steps(plan: dict, service: ServiceAccess, root: Path, *, token_field
             for branch in expect.get("any_of") or [expect]:
                 if branch["status"] != 200:
                     continue
+                if "max_completion_tokens" in branch:
+                    branch["completion_accounting"] = plan.get("usage_policy", {}).get("completion_tokens", "generated")
                 tools = list(request.get("tools") or [])
                 for message in request["messages"]:
                     tools.extend(message.get("tools") or [])
