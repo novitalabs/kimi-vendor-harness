@@ -55,7 +55,7 @@ kimi-harness suite run --suite k3-features --checkout "$KVV_CHECKOUT" \
   --service-access "$ACCESS" --python "$KVV_CHECKOUT/.venv/bin/python" --execute
 ```
 
-Three boundaries hold this honest:
+Read the report with these constraints in mind.
 
 - **The suite owns the verdict.** This repository reads `counts` and compares
   them to `official`; it does not re-derive, filter or re-weight a test.
@@ -64,31 +64,28 @@ Three boundaries hold this honest:
   acceptance decision, not a harness field.
 - **`endpoint_requests` is `null`.** The suite makes its own traffic; a harness
   that claimed a count here would be guessing.
-- **`passed` is not endpoint coverage.** `prompt-tokens` carries 148 offline
-  assertions against a Mock client; they are part of the official tally but they
-  never reach the deployment. `breakdown` splits the collection, and
+- **Read `breakdown` for endpoint coverage.** At `2839935`, `prompt-tokens`
+  includes 144 mock-client checks and four tolerance checks. These 148 tests
+  count toward the official tally without reaching the deployment.
   `--endpoint-only` gives the deployment-only number under a different `mode`.
 - **A relayed verdict is still the suite's.** `run --suite-report` copies the
-  suite's own result into the matching accuracy row; it never re-derives it. A
-  report whose counts are not comparable to the sheet reads `partial`, not
-  `passed`.
+  suite's own result into the matching accuracy row. A suite failure takes
+  precedence over a collection difference. See the [relay rules](agent-use.md#official-suite-results).
 - **The flags are part of the test.** `tool-call-json-schema` is officially run
   with `--thinking --reruns 3 -n 4`; `--thinking` switches the request from
   `thinking:{type:disabled}` to `enabled`, so a run without it answers a
   different question. Each suite's documented flags live in `OFFICIAL_SUITES`
   and are appended automatically; caller `--extra` arguments come last.
 - **The checkout pins the case set, the sheet pins the baseline.** KVV stores
-  its case data in Git LFS, so a checkout without `git lfs pull` silently
-  collects fewer tests. That is a mismatch to report, not a number to round
-  away: the report's `counts` will disagree with `official` and say so.
+  its case data in Git LFS. The runner refuses unresolved pointers with
+  `official_suite_lfs_unfetched` before starting pytest.
 - **`match` is only meaningful when `comparable`.** The sheet's totals were
   taken on the vendor's tree at certification time. A checkout that collects a
   different number of tests gets `comparable: false`, `match: null` and
   `official_suite_not_comparable` — reported, not dressed up as a mismatch.
 - **Read every count next to `revision`.** The vendor adds cases between
   revisions — at `2839935` the suites collect 122 / 220 / 19 / 548 against a
-  sheet that says 120 / 75 / 19 / 490. Some of that is growth, some is offline
-  mock tests (144 in `prompt_tokens`) that never reach the endpoint. The report
+  sheet that says 120 / 75 / 19 / 490. These totals include offline tests. The report
   carries the checkout commit so a number is never read free of the tree that
   produced it.
 

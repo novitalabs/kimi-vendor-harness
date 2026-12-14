@@ -9,7 +9,7 @@ launched or referenced here, never reimplemented.
 
 The catalog has **132 endpoint cases** and exactly one profile, `kimi-k31-pro`
 (`status: ready`); no other Kimi model is supported. Default `smoke` is **9 cases
-/ 13 HTTP requests**; `--select all` is **159 requests**. 17 cases are `opt_in`
+/ 13 HTTP requests**. `--select all` plans **159 requests**. 54 cases are `opt_in`
 and additionally need `--allow-opt-in`.
 
 The K3.1 contract surfaces this harness pins are the fixed thinking-mode sampling
@@ -53,11 +53,12 @@ kimi-harness items entry --item 精度验收-toolcall_thinking_effort-max --serv
 
 `plan --filter` accepts `item:` too, so rows compose with tags and components.
 A row is `wired` (a case can fail it), `partial` (some of it is exercised), or
-`gap` (nothing can). Gaps are reported, not hidden: `items validate` lists every
-mandatory one, and `gate_summary.items` counts them.
+`gap` (no wire case exercises it). Read `items validate` for all mandatory
+gaps and partial rows. The wire gate in `gate_summary.items` covers mandatory
+rows with witnesses and lists external results separately.
 
 When a report comes back, `report.items[].verdict` answers the row directly —
-`passed`, `failed`, `partial`, `blocked`, `not_run`, or `external`. Anything
+`passed`, `observed`, `failed`, `partial`, `blocked`, `not_run`, or `external`. Anything
 other than `passed` means the row is not met.
 
 To understand *why* a row failed, `knowledge/pipeline/` explains each stage of
@@ -156,12 +157,11 @@ kimi-harness run --plan "$PLAN" --service-access "$ACCESS" --execute \
   --suite-report suite-prompt-tokens.json > report.json
 ```
 
-The report then carries `official_suites` (the relayed fields) and the matching
-accuracy row stops reading `external`: it reads `passed` only when the suite
-reproduced the sheet's own counts, `failed` when the suite reported failures,
-`partial` when the suite ran but the checkout does not collect the sheet's test
-count, and `not_run` when the suite was resolved but not executed. A hand-written
-file is refused — the payload must validate against `official-suite.schema.json`.
+The report carries `official_suites` and the matching accuracy row. Only a
+successful official run with a comparable, matching tally can yield `passed`.
+See the [agent protocol](docs/agent-use.md#official-suite-results) for failure,
+diagnostic and incomplete runs. The loader checks `official-suite.schema.json`.
+Verify the origin and target of the file separately.
 
 ### Endpoint-only counts
 
@@ -184,6 +184,8 @@ official invocation.
 | `lint` | Validate all cases or exact files/ids with source locations | None |
 | `doctor` | Verify local configuration, credential env and saved plan | None |
 | `run` | Execute bounded endpoint cases | Requires `--execute` |
+| `items validate/entry` | Check the registries or print an external entry point | None |
+| `component list/validate/run` | Inspect boundaries, check vectors or run a local adapter | None |
 | `parser validate/run` | Validate vectors / run an approved local parser adapter | None |
 | `renderer validate/run` | Validate goldens / compare renderer token ids | None |
 | `suite list` | List the vendor's own suites and their official counts | None |

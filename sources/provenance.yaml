@@ -57,8 +57,8 @@ sources:
 
       Collection counts at 2839935 are NOT comparable to the sheet: k3_features
       collects 122, prompt_tokens 220, tool_call_json_schema 548, params 19.
-      prompt_tokens includes 144 offline mock assertions that never reach the
-      endpoint. `suite run` records `revision` in its report so a count is
+      prompt_tokens includes 148 offline tests (144 mock-client assertions
+      and four tolerance checks). `suite run` records `revision` so a count is
       always read next to the tree that produced it.
   k3_parser_vectors:
     kind: extracted_parser_contract
