@@ -1,21 +1,108 @@
 schema_version: 2
 model_id: kimi-k31-pro
 family: kimi-k31
-status: provisional
-features: {}
-efforts: {}
+status: ready
+# Obligations from the official K3.1 vendor contract, not a progress report on
+# any framework. Each claim cites the reviewed section it came from.
+features:
+  protocol:
+    expectation: required
+    evidence: &serving
+    - sources/provenance.yaml#k31_serving_requirements
+  tool_call:
+    expectation: required
+    evidence: *serving
+  tool_call.schema:
+    expectation: required
+    evidence: *serving
+  tool_call.choice.none:
+    expectation: required
+    evidence: *serving
+  tool_call.choice.auto:
+    expectation: required
+    evidence: *serving
+  tool_call.choice.required:
+    expectation: required
+    evidence: *serving
+  tool_call.dynamic_tools:
+    expectation: required
+    evidence: &features
+    - sources/provenance.yaml#k31_new_model_features
+  platform.dynamic_tool_validation:
+    expectation: optional
+    evidence: *features
+  structured_output:
+    expectation: required
+    evidence: *serving
+  structured_output.text:
+    expectation: required
+    evidence: *serving
+  structured_output.json_object:
+    expectation: required
+    evidence: *serving
+  structured_output.json_schema:
+    expectation: required
+    evidence: *serving
+  reasoning:
+    expectation: required
+    evidence: *serving
+  reasoning.disable:
+    expectation: required
+    evidence: *serving
+  streaming:
+    expectation: required
+    evidence: &stream
+    - sources/provenance.yaml#k31_stream_spec
+  prompt_rendering:
+    expectation: required
+    evidence: *serving
+  usage:
+    expectation: required
+    evidence: *serving
+  conversation_state:
+    expectation: required
+    evidence: *serving
+  multimodal:
+    expectation: required
+    evidence: &images
+    - sources/provenance.yaml#k31_image_payloads
+  error_handling:
+    expectation: required
+    evidence: *serving
+# Three tiers only. K3.1 dropped the K3 `medium` tier; an unlisted value is
+# unknown and blocks the bound execution rather than being guessed.
+efforts:
+  low:
+    expectation: required
+    evidence: *features
+  high:
+    expectation: required
+    evidence: *features
+  max:
+    expectation: required
+    evidence: *features
 authority:
   checkpoint: null
   encoder: null
   tokenizer: null
-  api_contract: null
-  stream_protocol: null
+  api_contract: sources/provenance.yaml#k31_serving_requirements
+  stream_protocol: kimi-stream-k31
+  # ENG-1 requires the Anthropic-style thinking object. The opensource dialect
+  # sends reasoning_effort instead and never carries thinking.keep, so a run in
+  # that dialect would silently stop exercising the preserve-thinking contract.
+  thinking_dialect: anthropic
   unknowns:
-  - Obtain the target K3.1 Pro checkpoint/config/tokenizer/encoder revision and hashes.
-  - Verify target API/tool/reasoning/schema rules and stream dialect before enabling
-    endpoint execution.
-  - No K3/K3-Flash token ids, effort support or platform policy is inherited.
+  - Checkpoint encoder/tokenizer parity is not certified by this API contract
+    profile; the pinned token ids used by selected stream cases come from the
+    official internal_content section, not from a local checkpoint.
+  - Accuracy (KVV suites, deepSWE, Kimi code bench) and stress/SLA acceptance are
+    handed to their own environments; this profile covers engineering acceptance.
 notes:
-- Bring-up scaffold only. Missing claims are unknown, not unsupported or implemented.
-- Populate evidence-backed expectations after checking authoritative sources; do not
-  remove required claims to hide implementation defects.
+- K3.1 Pro is the only supported Kimi model. K3 and K3-Flash profiles are retired.
+- Thinking is enabled by default with effort=max; low/high/max are the only tiers.
+- temperature is fixed at 1.0 while thinking is enabled; a different value is an
+  HTTP 400 contract response, not a sampling preference.
+- max_tokens defaults to 131072 and vendor prompts must not inject a system message.
+- Dynamic-tool validation probes and remote multimodal payloads are opt-in.
+- This profile describes capability applicability, not verified endpoint support
+  or model quality.

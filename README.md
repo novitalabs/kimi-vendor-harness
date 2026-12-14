@@ -2,13 +2,21 @@
 
 A Kimi engine-facing capability and regression harness: tool calls, structured
 output, reasoning channels, SSE, usage, prompt/parser behavior and multi-turn
-state. It is **not** vendor acceptance or a planning, reasoning, coding, vision
-or long-context quality benchmark.
+state. It answers whether a **Kimi K3.1-Pro** deployment meets the vendor's
+engineering acceptance rules at the wire level. Accuracy scoring (KVV, OCRBench,
+MMMU Pro, Beam) and stress/SLA runs belong to their own environments and are only
+launched or referenced here, never reimplemented.
 
-The catalog has **68 endpoint cases**. Default `smoke` is **9 cases / 13 HTTP
-requests** for `kimi-k3` and `kimi-k3-flash`. `kimi-k31-pro` is a **provisional,
-blocked contract scaffold**, not verified support; it inherits no K3/Flash token
-ids, efforts or API policy.
+The catalog has **132 endpoint cases** and exactly one profile, `kimi-k31-pro`
+(`status: ready`); no other Kimi model is supported. Default `smoke` is **9 cases
+/ 13 HTTP requests**; `--select all` is **159 requests**. 17 cases are `opt_in`
+and additionally need `--allow-opt-in`.
+
+The K3.1 contract surfaces this harness pins are the fixed thinking-mode sampling
+policy (`temperature` overrides are 400, `n>1` is 400, omitted caps fall back to
+131072), `thinking.keep` preservation, the retired `medium` effort tier, response
+headers (`X-Msh-ProviderDeployId` and the usage headers), multimodal transport and
+the hardcoded `internal_content` token prefixes.
 
 ## Install
 
@@ -30,6 +38,142 @@ to an ignored access file and set its `api_key_env` variable in your shell. The
 runner does not auto-load `.env` or a private registry. Never put credentials in
 access metadata or argv; see [credentials](docs/credentials.md).
 
+## Working item by item
+
+Official acceptance rows are first class. `sources/requirements/<model>/` holds
+one registry per document revision, each row carrying the document's own wording,
+a locator, whether it is mandatory, and the endpoint cases that can fail it.
+
+```bash
+kimi-harness items validate                          # registries vs the case catalog
+kimi-harness plan --format items                     # the row menu, with coverage
+kimi-harness plan --select item:工程验收24 --format summary
+kimi-harness items entry --item 精度验收-toolcall_thinking_effort-max --service-access "$ACCESS"   # prints, never runs
+```
+
+`plan --filter` accepts `item:` too, so rows compose with tags and components.
+A row is `wired` (a case can fail it), `partial` (some of it is exercised), or
+`gap` (nothing can). Gaps are reported, not hidden: `items validate` lists every
+mandatory one, and `gate_summary.items` counts them.
+
+When a report comes back, `report.items[].verdict` answers the row directly —
+`passed`, `failed`, `partial`, `blocked`, `not_run`, or `external`. Anything
+other than `passed` means the row is not met.
+
+To understand *why* a row failed, `knowledge/pipeline/` explains each stage of
+Kimi's request path; `knowledge/failures.yaml` maps every emitted code to its
+stage. Neither names an engine source file: locating code in the engine under
+adaptation is the adapting agent's job.
+
+Updating a registry is a procedure — see
+[requirements update](docs/requirements-update.md).
+
+## Offline component loop
+
+Deterministic boundaries can be checked without a deployment:
+
+```bash
+kimi-harness component list
+kimi-harness component run --boundary constrain --adapter 'python /approved/adapter.py'
+```
+
+Available: `normalize`, `constrain`, `assemble`, `usage`, plus the pre-existing
+`parser`/`renderer` presets. Stages that need a real checkpoint are excluded on
+purpose.
+
+## Official suites: run theirs, don't rewrite it
+
+Four accuracy rows name a suite Moonshot owns, not a wire case this repository
+can author. Those suites live in the `Kimi-Vendor-Verifier` checkout on the
+build server (`sources/provenance.yaml` records the commit and path). The
+harness invokes them and reads pytest's own counts — it never reimplements,
+parses or scores a test.
+
+```bash
+kimi-harness suite list                       # the four suites and their official counts
+kimi-harness suite run --suite params \
+  --checkout "$KVV_CHECKOUT" --service-access "$ACCESS" \
+  --python "$KVV_CHECKOUT/.venv/bin/python"   # prints the command, runs nothing
+kimi-harness suite run --suite params --checkout "$KVV_CHECKOUT" \
+  --service-access "$ACCESS" --python "$KVV_CHECKOUT/.venv/bin/python" --execute
+```
+
+| Suite | Target | Official result | Official flags |
+|---|---|---|---|
+| `k3-features` | `tests/k3_features` | 112 passed, 8 skipped | `-ra -v` |
+| `prompt-tokens` | `tests/prompt_tokens` | 75 passed | `-ra -v` |
+| `params` | `tests/params` | 19 passed | `-v` |
+| `tool-call-json-schema` | `tests/tool_call_json_schema` | 490 passed | `-n 4 --thinking --reruns 3 --reruns-delay 2 -ra -v` |
+
+Those flags come from the checkout's own README and are applied automatically.
+They are not decoration: on `tool-call-json-schema`, omitting `--thinking` sends
+`thinking:{type:disabled}` instead of `enabled`, so a run without it measures a
+different contract than the one the sheet certifies. `--reruns 3` likewise
+decides whether a single sampled miss counts as a failure. Passing different
+flags is not a faster run of the same test.
+
+The report has four fields that matter: `counts` is what pytest printed,
+`collected` is what that adds up to, `official` is the sheet's number, and
+`match` is whether they agree. `match` is only computed when `comparable` is
+true — that is, when this checkout collects the same number of tests the sheet
+reports. When it collects a different number (a newer revision adds cases, or
+adds offline mock assertions) the report says `official_suite_not_comparable`
+and leaves `match` null, because "your 75 became my 220" is a property of the
+checkout, not a verdict on the deployment. A `match` is still not a pass claim:
+it says the official suite produced the official tally. `endpoint_requests` is always `null` because the suite makes its
+own traffic, which this repository cannot count. A count mismatch is reported,
+never rounded to the nearest expected value.
+
+The key travels through `KIMI_API_KEY` in the child environment, never argv:
+pytest writes its command line into the process table, where a `--api-key` would
+be readable by every user on the host.
+
+KVV keeps its case data in Git LFS. A checkout that never ran `git lfs pull`
+still has every test file and directory, but collects fewer cases — a low count
+that measures the checkout, not the deployment. `suite run` looks for LFS
+pointer files and refuses with `official_suite_lfs_unfetched` instead of
+reporting that number.
+
+Every report also carries `revision`, the checkout commit. Read a count next to
+it or not at all: the vendor adds cases between revisions, and some of what
+collects is offline mock assertion rather than endpoint traffic. At `2839935`
+the four suites collect 122 / 220 / 19 / 548 against a sheet that says
+120 / 75 / 19 / 490 — so `match: false` on a count is not by itself a service
+finding.
+
+`精度验收-k3-features` – `精度验收-tool-call-json-schema` carry `method: KVV:<suite>`, so `items entry` resolves them
+to a `suite run` command. The other precision rows are benchmarks this harness
+only prints a launcher for — see [accuracy](docs/accuracy.md).
+
+### Relaying a suite result into the report
+
+A suite owns its verdict, so this repository never derives one — it relays what
+the suite reported. Write the suite report, then hand it to `run`:
+
+```bash
+kimi-harness suite run --suite prompt-tokens ... --execute --out suite-prompt-tokens.json
+kimi-harness run --plan "$PLAN" --service-access "$ACCESS" --execute \
+  --suite-report suite-prompt-tokens.json > report.json
+```
+
+The report then carries `official_suites` (the relayed fields) and the matching
+accuracy row stops reading `external`: it reads `passed` only when the suite
+reproduced the sheet's own counts, `failed` when the suite reported failures,
+`partial` when the suite ran but the checkout does not collect the sheet's test
+count, and `not_run` when the suite was resolved but not executed. A hand-written
+file is refused — the payload must validate against `official-suite.schema.json`.
+
+### Endpoint-only counts
+
+Some suites ship offline tests that assert a Mock client and never open a
+socket. Those tests belong to the official tally, but taking `passed` as endpoint
+coverage would be wrong: `prompt-tokens` collects 220 of which 148 are offline,
+so its `passed` describes the suite as much as the deployment. Every report
+carries `breakdown: {collected, offline, endpoint}`, and `--endpoint-only`
+deselects the declared offline tests for a view that only counts real requests.
+That view is labelled `mode: endpoint_only` — it is a diagnostic, not the
+official invocation.
+
 ## CLI
 
 `kimi-harness` is the only installed test command; use `--help` for options.
@@ -42,14 +186,16 @@ access metadata or argv; see [credentials](docs/credentials.md).
 | `run` | Execute bounded endpoint cases | Requires `--execute` |
 | `parser validate/run` | Validate vectors / run an approved local parser adapter | None |
 | `renderer validate/run` | Validate goldens / compare renderer token ids | None |
+| `suite list` | List the vendor's own suites and their official counts | None |
+| `suite run` | Invoke one suite from its checkout and compare its counts | Suite-owned; requires `--execute` |
 | `compare` | Compare existing baseline/candidate reports | None |
 
 ### Inspect, freeze, authorize, run
 
 ```bash
-kimi-harness plan --model kimi-k3 --select all --format summary
-kimi-harness plan --model kimi-k3 \
-  --select tool_call.choice.required \
+kimi-harness plan --model kimi-k31-pro --select all --format summary
+kimi-harness plan --model kimi-k31-pro \
+  --select 共享-constrain-01 \
   --service-access "$ACCESS" --max-requests 2 --timeout 60 \
   --out "$PLAN"
 kimi-harness doctor --plan "$PLAN" --service-access "$ACCESS"
@@ -75,7 +221,7 @@ Roles distinguish gates, diagnostics, observations and platform policy;
 # Focus on gate cases involving the tool parser; no endpoint traffic.
 kimi-harness plan --select role:gate --filter component:tool_parser --format catalog
 # Edit a case at the file:line shown by catalog/summary, then validate locally.
-kimi-harness lint --file capabilities/tool_call/choice/cases.jsonl --id tool_call.choice.required
+kimi-harness lint --file eval/constrain/cases.jsonl --id 共享-constrain-01
 kimi-harness lint  # full catalog before sharing changes
 ```
 
@@ -105,7 +251,7 @@ kimi-harness parser validate
 kimi-harness parser run --adapter 'python /approved/parser_adapter.py' --timeout 30
 kimi-harness renderer run --vectors /pinned/goldens.jsonl \
   --adapter 'python /approved/renderer_adapter.py' --timeout 30
-kimi-harness plan --model kimi-k3 --failed-from /baseline/report.json --repeat 1 \
+kimi-harness plan --model kimi-k31-pro --failed-from /baseline/report.json --repeat 1 \
   --service-access "$NEW_ACCESS" --max-requests 4 --out "$RETEST_PLAN"
 kimi-harness compare --baseline /baseline/report.json --candidate /candidate/report.json \
   --scope candidate
@@ -126,6 +272,8 @@ status is candidate acceptance.
 
 - [Framework bring-up](docs/framework-bringup.md): authority, target obligations,
   component goldens, bounded multi-turn scenarios and repair/retest.
+- [Accuracy suite](docs/accuracy.md): launched from here, scored by its own
+  environment; no accuracy number enters a case oracle.
 - [Agent protocol](docs/agent-use.md): authorization, frozen plans, JSON and stops.
 - [Taxonomy](docs/capability-taxonomy.md): case organization and authoring.
 - [Knowledge](knowledge/README.md): implementation boundaries and evidence hierarchy.

@@ -1,0 +1,69 @@
+schema_version: 1
+model: kimi-k31-pro
+document:
+  source: k31_new_model_features
+  revision: "2026-12-10"
+  title: "New Model Feature Spec List for Vendor — K3.1"
+  locator_scheme: "章节号 1..5；版本取本仓库最后核对官方文档的日期"
+  note: >-
+    官方条目描述的是「插入什么选项消息」这种实现机制，本仓库只验证可观测的行为要求那一半；
+    插入位置与模板文本属于实现细节，session 读原文自行决定。
+items:
+  - id: 工程验收55
+    source: "1. Dynamically Loaded Tools"
+    requirement: "system.tools 与顶层 tools 使用相同 tool declaration schema；模型在看到动态插入的工具声明后可以在后续 assistant message 中返回对应 tool_calls；动态声明作为普通上下文进入 tokenized context。"
+    group: feature
+    mandatory: true
+    entry: wire
+    coverage: wired
+    stage: normalize
+    witnesses: [共享-normalize-03, 工程验收55-05, 工程验收55-06, 工程验收55-01, 工程验收55-02, 工程验收55-03, 工程验收55-04, 工程验收55-07, 工程验收55-08, 工程验收55-09, 工程验收55-10, 工程验收55-11, 工程验收55-12, 工程验收55-13, 工程验收55-14, 工程验收55-15, 工程验收55-16, 工程验收55-17, 工程验收55-18, 工程验收55-19]
+    notes: "不得携带 defer_loading 标记这一条属于请求形态约束，现行用例未单独断言。"
+  - id: 工程验收56
+    source: "2. Tool Choice"
+    requirement: "tool_choice=auto 不应强制模型调用工具；none 时模型不应返回 tool_calls；required 时应至少返回一个有效工具调用（前提是上下文存在可用工具声明）；是否设置 tool_choice 不应破坏 prefix cache。"
+    group: feature
+    mandatory: true
+    entry: wire
+    coverage: wired
+    stage: constrain
+    witnesses: [工程验收56-02, 工程验收56-01, 共享-constrain-01, 共享-validate-03, 工程验收56-03, 工程验收56-04, 工程验收56-05, 工程验收56-06, 工程验收56-07]
+    notes: "prefix cache 不受影响这一条没有用例，见 F6。"
+  - id: 工程验收57
+    source: "3. Response Format"
+    requirement: "vendor 应按 response_format 约束生成最终 content；response_format 不改变 tool call chunk 的协议形态；不应影响 reasoning_content 的输出字段结构。"
+    group: feature
+    mandatory: true
+    entry: wire
+    coverage: wired
+    stage: structured
+    witnesses: [工程验收57-01, 共享-structured-01, 工程验收57-06, 工程验收57-05, 工程验收57-04, 工程验收57-02, 工程验收57-03, 工程验收57-07, 工程验收57-08, 工程验收57-09, 工程验收57-10, 工程验收57-11, 工程验收57-12, 工程验收57-13, 工程验收57-14]
+  - id: 工程验收58
+    source: "4. Thinking Effort"
+    requirement: "thinking.effort 仅在 thinking.type=enabled 时生效，可选 low / high / max，默认 max；同时设置 thinking.effort 与 reasoning_effort 时以 thinking.effort 为准；thinking.type=disabled 时忽略 effort。"
+    group: feature
+    mandatory: true
+    entry: wire
+    coverage: wired
+    stage: sample
+    witnesses: [共享-sample-03, 共享-sample-02, 共享-sample-01, 工程验收58-01]
+  - id: 工程验收59
+    source: "4. Thinking Effort — keep 归一化"
+    requirement: "当最终生效的 thinking.type 为 enabled 时，必须先归一化 thinking.keep：client 显式设置 interleaved 时删除 keep 字段；显式设置 all 或未设置时显式设置 keep=all。"
+    group: feature
+    mandatory: true
+    entry: wire
+    coverage: wired
+    stage: normalize
+    witnesses: [共享-normalize-02, 工程验收59-01, 工程验收59-02]
+    notes: "本仓库验证三种 keep 输入都被接受且产生公开输出；归一化后的内部取值不可从线上观测。"
+  - id: 工程验收60
+    source: "5. RGBA 图片处理"
+    requirement: "带透明通道的图片必须按配置完成 alpha 复合，不能因上游无条件 RGB 转换而丢失透明信息；必须支持 white / black / gray / chessboard 四种填充方式；当前默认 8px 棋盘格，并在 resize 后执行填充。"
+    group: feature
+    mandatory: true
+    entry: wire
+    coverage: partial
+    stage: normalize
+    witnesses: [共享-normalize-01]
+    notes: "现行用例只证明带图请求被接受。alpha 复合本身需要带透明通道的固定 fixture 与像素级比对，四种填充方式各自都还没有判定手段。"

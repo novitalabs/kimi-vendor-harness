@@ -1,0 +1,199 @@
+"""Requirement registries and item selection: the join between docs and cases."""
+
+from __future__ import annotations
+
+import shutil
+
+import pytest
+import yaml
+
+from novita_self_test.case_catalog import load_cases
+from novita_self_test.config import ConfigError
+from novita_self_test.execution_plan import create_plan
+from novita_self_test.item_rollup import item_summary
+from novita_self_test.requirements import (acceptance_gaps, load_documents, resolve_item_selectors,
+                                           unmapped_cases, validate_documents, validate_report)
+
+ROOT = __import__("pathlib").Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture(scope="module")
+def documents():
+    return load_documents("kimi-k31-pro", root=ROOT)
+
+
+def test_every_registry_validates_against_the_catalog(documents):
+    cases = load_cases(ROOT)
+    assert validate_documents(documents, cases, root=ROOT) == []
+    report = validate_report("kimi-k31-pro", root=ROOT)
+    assert report["status"] == "passed" and report["endpoint_requests"] == 0
+
+
+def test_registries_cover_the_official_documents_not_a_subset(documents):
+    sources = {document["document"]["source"] for document in documents}
+    assert sources == {"k31_serving_requirements", "k31_stream_spec", "k31_new_model_features"}
+    # The stream spec's own row count: P0.1-18, P1.1-20, P2.1-3. Acceptance
+    # ids are family-scoped now, so the official locator is what proves the
+    # registry covers the document rather than a subset of it.
+    stream = next(document for document in documents if document["document"]["source"] == "k31_stream_spec")
+    locators = {item["source"].split()[0] for item in stream["items"]}
+    assert {f"P0.{n}" for n in range(1, 19)} <= locators
+    assert {f"P1.{n}" for n in range(1, 21)} <= locators
+    assert {"P2.1", "P2.2", "P2.3"} <= locators
+    assert len(stream["items"]) == 41
+    assert len(documents) == 3
+
+
+def test_a_witness_must_exist_in_the_catalog(documents):
+    cases = load_cases(ROOT)
+    broken = [{**document, "items": [dict(item) for item in document["items"]]} for document in documents]
+    broken[0]["items"][0]["witnesses"] = ["no.such.case"]
+    problems = validate_documents(broken, cases, root=ROOT)
+    assert any(problem["message"] == "witness case does not exist" for problem in problems)
+
+
+def test_a_gap_must_say_why_and_cannot_also_claim_witnesses(documents):
+    cases = load_cases(ROOT)
+    first = documents[0]["items"][0]
+    broken = [{**documents[0], "items": [dict(first, coverage="gap", gap_reason=None)]}, *documents[1:]]
+    messages = {problem["message"] for problem in validate_documents(broken, cases, root=ROOT)}
+    assert "a gap needs a reason" in messages
+
+    claimed = [{**documents[0], "items": [dict(first, coverage="gap", gap_reason="why",
+                                               witnesses=["共享-assemble-04"])]}, *documents[1:]]
+    messages = {problem["message"] for problem in validate_documents(claimed, cases, root=ROOT)}
+    assert "a gap cannot also claim witness cases" in messages
+
+
+def test_partial_coverage_must_describe_what_is_missing(documents):
+    cases = load_cases(ROOT)
+    first = dict(documents[0]["items"][0], coverage="partial")
+    first.pop("notes", None)
+    messages = {problem["message"] for problem in
+                validate_documents([{**documents[0], "items": [first]}, *documents[1:]], cases, root=ROOT)}
+    assert "partial coverage must say what is missing" in messages
+
+
+def test_mandatory_gaps_are_reported_as_data_not_as_lint_failure(documents):
+    """A permanently unreachable requirement must stay visible, not force a demotion."""
+    report = validate_report("kimi-k31-pro", root=ROOT)
+    assert report["status"] == "passed"
+    gaps = {row["id"] for row in report["mandatory_gaps"]}
+    # These cannot be exercised by an endpoint harness at all.
+    assert {"精度验收-toolcall_thinking_effort-max", "精度验收-deepswe",
+            "精度验收-kimi-code-bench", "精度验收-capacity"} <= gaps
+    # A gap explains itself with a reason; a partial row explains what is still
+    # missing in notes. Either is a stated limitation, never silence.
+    assert all(row["reason"] or row["notes"] or row["method"] for row in acceptance_gaps(documents))
+
+
+def test_item_selectors_expand_to_witnesses_and_respect_union_semantics(documents):
+    cases = load_cases(ROOT)
+    remaining, expanded = resolve_item_selectors(["item:工程验收24"], documents, cases)
+    assert remaining == [] and expanded == ["共享-assemble-04"]
+
+    remaining, expanded = resolve_item_selectors(["item:工程验收14", "smoke"], documents, cases)
+    assert remaining == ["smoke"] and expanded == ["共享-usage-02"]
+
+
+def test_unknown_item_selector_suggests_instead_of_selecting_nothing(documents):
+    with pytest.raises(ConfigError) as exc:
+        resolve_item_selectors(["item:工程验收999"], documents, load_cases(ROOT))
+    assert exc.value.code == "selector_not_found"
+    assert any(suggestion.startswith("工程验收") for suggestion in exc.value.expected["suggestions"])
+
+
+def test_an_item_without_witnesses_refuses_rather_than_planning_zero_cases(documents):
+    with pytest.raises(ConfigError) as exc:
+        resolve_item_selectors(["item:精度验收-toolcall_thinking_effort-max"], documents, load_cases(ROOT))
+    assert exc.value.code == "item_not_witnessed"
+    assert exc.value.expected["items"][0]["entry"] == "external"
+
+
+def test_plan_carries_the_registry_and_freezes_it(documents):
+    plan = create_plan(model="kimi-k31-pro", selectors=["item:工程验收24"], root=ROOT)
+    assert plan["schema_version"] == 5
+    assert [document["revision"] for document in plan["documents"]] == [d["document"]["revision"] for d in documents]
+    row = next(item for item in plan["items"] if item["id"] == "工程验收24")
+    assert row["selected_witnesses"] == ["共享-assemble-04"]
+    assert any(path.startswith("sources/requirements/kimi-k31-pro/") for path in plan["inputs"])
+    assert plan["plan_sha256"]
+
+
+def test_every_case_answers_to_a_requirement_row(documents):
+    """The atlas is complete: no case is orphaned from an official requirement."""
+    cases = load_cases(ROOT)
+    assert unmapped_cases(documents, cases) == []
+    assert len(cases) == 132
+
+
+def test_unmapped_is_reported_as_data_not_a_lint_failure(documents):
+    """A new case without a row must be visible, not silently absorbed."""
+    cases = load_cases(ROOT) + [{"id": "brand.new.case"}]
+    report = validate_report("kimi-k31-pro", root=ROOT)
+    assert report["status"] == "passed"
+    assert unmapped_cases(documents, cases) == ["brand.new.case"]
+
+
+def verdict_for(documents, item_id, results, selected):
+    cases = [{"id": case_id} for case_id in selected]
+    rollup = item_summary(documents, cases, results)
+    return next(row for row in rollup["items"] if row["id"] == item_id)
+
+
+def test_verdict_precedence_is_honest(documents):
+    passed = [{"id": "共享-assemble-04", "status": "passed"}]
+    failed = [{"id": "共享-assemble-04", "status": "failed", "problems": [{"code": "utf8_replacement_char"}]}]
+    assert verdict_for(documents, "工程验收24", passed, ["共享-assemble-04"])["verdict"] == "passed"
+    assert verdict_for(documents, "工程验收24", failed, ["共享-assemble-04"])["verdict"] == "failed"
+    # A witness that could not run is not a pass.
+    blocked = [{"id": "共享-assemble-04", "status": "inconclusive"}]
+    assert verdict_for(documents, "工程验收24", blocked, ["共享-assemble-04"])["verdict"] == "blocked"
+    service = [{"id": "共享-assemble-04", "status": "service_invalid"}]
+    assert verdict_for(documents, "工程验收24", service, ["共享-assemble-04"])["verdict"] == "blocked"
+
+
+def test_a_subset_selection_cannot_report_a_full_pass(documents):
+    """工程验收26 has two witnesses; selecting one must not read as fully exercised."""
+    only_one = verdict_for(documents, "工程验收26", [{"id": "共享-assemble-05", "status": "passed"}],
+                           ["共享-assemble-05"])
+    assert only_one["verdict"] == "partial"
+    assert only_one["missing_witnesses"] == ["共享-assemble-03"]
+
+
+def test_external_and_gap_rows_never_claim_a_pass(documents):
+    assert verdict_for(documents, "精度验收-toolcall_thinking_effort-max", [], [])["verdict"] == "external"
+    assert verdict_for(documents, "工程验收44", [], [])["verdict"] == "not_run"
+
+
+def test_gate_counts_only_mandatory_wired_rows(documents):
+    rollup = item_summary(documents, [{"id": "共享-assemble-04"}],
+                          [{"id": "共享-assemble-04", "status": "passed"}])
+    gate = rollup["gate"]
+    assert gate["required"] == sum(1 for document in documents for item in document["items"]
+                                   if item["mandatory"] and item["entry"] == "wire" and item["coverage"] != "gap")
+    assert "精度验收-toolcall_thinking_effort-max" in gate["external"]
+    assert gate["failures"] == []
+
+
+def test_item_ids_do_not_collide_across_documents(documents):
+    seen = {}
+    for document in documents:
+        for item in document["items"]:
+            assert item["id"] not in seen, f"{item['id']} repeats across {seen.get(item['id'])} and its own file"
+            seen[item["id"]] = document["document"]["revision"]
+    assert len(seen) == sum(len(document["items"]) for document in documents)
+
+
+def test_registry_rejects_a_document_source_that_is_not_pinned(tmp_path):
+    for name in ("schemas", "eval", "knowledge", "profiles", "sources", "src"):
+        shutil.copytree(ROOT / name, tmp_path / name, ignore=shutil.ignore_patterns("__pycache__"))
+    for name in ("pyproject.toml", "uv.lock"):
+        shutil.copyfile(ROOT / name, tmp_path / name)
+    path = tmp_path / "sources/requirements/kimi-k31-pro/stream-2026-12-08/items.yaml"
+    registry = yaml.safe_load(path.read_text())
+    registry["document"]["source"] = "no_such_provenance_key"
+    path.write_text(yaml.safe_dump(registry))
+    report = validate_report("kimi-k31-pro", root=tmp_path)
+    assert report["status"] == "failed"
+    assert any("provenance" in problem["message"] for problem in report["problems"])

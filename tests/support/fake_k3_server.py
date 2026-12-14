@@ -161,7 +161,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self.path.endswith("/models"):
-            return self._json(200, {"object": "list", "data": [{"id": "kimi-k3", "object": "model"}]})
+            return self._json(200, {"object": "list", "data": [{"id": "kimi-k31-pro", "object": "model"}]})
         self._json(404, {"error": {"message": "not found"}})
 
     def do_POST(self) -> None:

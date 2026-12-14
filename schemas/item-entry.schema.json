@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "item-entry.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "kind", "status", "endpoint_requests", "executed", "scored", "model", "items", "problems", "env", "warning"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "kind": {"const": "item_entry"},
+    "status": {"enum": ["ready", "blocked"]},
+    "endpoint_requests": {"const": 0},
+    "executed": {"const": false},
+    "scored": {"const": false},
+    "model": {"type": "string"},
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "requirement", "official_result", "method", "revision", "command"],
+        "properties": {
+          "id": {"type": "string"},
+          "requirement": {"type": "string"},
+          "official_result": {"type": ["string", "null"]},
+          "method": {"type": ["string", "null"]},
+          "revision": {"type": "string"},
+          "command": {"type": ["string", "null"]}
+        }
+      }
+    },
+    "problems": {"type": "array", "items": {"$ref": "problem.schema.json"}},
+    "env": {"type": "object", "additionalProperties": {"type": "string"}},
+    "warning": {"type": "string"}
+  }
+}

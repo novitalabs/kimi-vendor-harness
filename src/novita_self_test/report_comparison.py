@@ -55,6 +55,60 @@ def _transition(before: dict, after: dict) -> str:
     return "unchanged" if before["status"] == after["status"] and codes(before) == codes(after) else "changed_evidence"
 
 
+def _engine(report: dict) -> dict:
+    """The engine revision a run was produced against, as the caller declared it."""
+    declared = (report.get("engine") or {}).get("repos")
+    if declared is None:
+        declared = ((report.get("target") or {}).get("source_targets") or [])
+    return {entry.get("repo", ""): {"repo": entry.get("repo", ""), "branch": entry.get("branch") or "",
+                                    "commit": entry.get("commit") or ""}
+            for entry in declared or []}
+
+
+def target_delta(baseline: dict, candidate: dict) -> dict:
+    """Build provenance across two runs.
+
+    A different engine build does not make units incomparable — comparing across
+    builds is exactly how a fix is verified. It must, however, be visible, and an
+    unpinned revision must not read as "same build".
+    """
+    before, after = _engine(baseline), _engine(candidate)
+    changed, unpinned = [], []
+    for repo in sorted(set(before) | set(after)):
+        left, right = before.get(repo, {}), after.get(repo, {})
+        for field in ("branch", "commit"):
+            if left.get(field) != right.get(field):
+                changed.append({"repo": repo, "field": field,
+                                "baseline": left.get(field), "candidate": right.get(field)})
+        for side, value in (("baseline", left), ("candidate", right)):
+            if not value.get("commit"):
+                unpinned.append({"repo": repo, "side": side})
+    if not before and not after:
+        return {"comparable": True, "engine": {"baseline": {}, "candidate": {}},
+                "changed": [], "unpinned": [], "engine_unknown": True,
+                "warning": "Neither report declares an engine revision; build identity is unknown."}
+    return {"comparable": True, "engine": {"baseline": before, "candidate": after},
+            "changed": changed, "unpinned": unpinned, "engine_unknown": False,
+            "warning": ("Same specification, different build: a fix or regression may be attributed to the engine change."
+                        if changed else "No declared engine change between the two runs.")}
+
+
+def item_delta(baseline: dict, candidate: dict) -> list[dict]:
+    """Requirement-row movement, listed so a partial fix is not read as a fix."""
+    before = {row["id"]: row for row in baseline.get("items") or []}
+    after = {row["id"]: row for row in candidate.get("items") or []}
+    rows = []
+    for item_id in sorted(set(before) & set(after)):
+        left, right = before[item_id].get("verdict"), after[item_id].get("verdict")
+        if left == right:
+            continue
+        rows.append({"id": item_id, "before": left, "after": right,
+                     "transition": "fixed" if (left == "failed" and right in {"passed", "observed"})
+                     else "regressed" if (left in {"passed", "observed"} and right == "failed")
+                     else "changed_evidence"})
+    return rows
+
+
 def compare(baseline: dict, candidate: dict, *, scope: str = "all") -> dict:
     if scope not in {"all", "candidate"}:
         raise ConfigError("comparison_scope_invalid", "comparison scope must be all or candidate")
@@ -93,8 +147,9 @@ def compare(baseline: dict, candidate: dict, *, scope: str = "all") -> dict:
                                   or any(unit["before"] in invalid_statuses or unit["after"] in invalid_statuses for unit in row["units"])
                                   for row in changes)
     comparison_status = "failed" if any(row["transition"] == "regressed" for row in changes) else "incomplete" if incomplete else "passed"
-    return {"schema_version": 2, "kind": "report_comparison", "status": comparison_status, "endpoint_requests": 0,
+    return {"schema_version": 3, "kind": "report_comparison", "status": comparison_status, "endpoint_requests": 0,
             "baseline_run": baseline["run_dir"], "candidate_run": candidate["run_dir"], "changes": changes,
+            "target_delta": target_delta(baseline, candidate), "item_delta": item_delta(baseline, candidate),
             "scope": scope, "not_retested": sorted(set(left) - set(right)),
             "retest_case_ids": failed_ids(candidate),
             "warning": "Comparison status is not candidate acceptance. Inspect unit transitions; unchanged failures remain failures. Different target revisions need a new plan. No tests were rerun."}

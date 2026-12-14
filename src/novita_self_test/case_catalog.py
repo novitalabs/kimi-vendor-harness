@@ -56,7 +56,7 @@ def read_request(step: dict[str, Any], root: Path) -> dict[str, Any]:
         raise ConfigError("case_invalid", f"cannot read request fixture: {path}") from exc
     if not isinstance(request, dict):
         raise ConfigError("case_invalid", f"request fixture must contain an object: {path}")
-    allowed = FIXTURE_PUBLIC_TEXT if step["request_fixture"] == "capabilities/conversation_state/fixtures/case-a-invalid-arguments.jsonl" else frozenset()
+    allowed = FIXTURE_PUBLIC_TEXT if step["request_fixture"] == "eval/fixtures/conversation_state/case-a-invalid-arguments.jsonl" else frozenset()
     if secret := find_secret(request, allowed_text=allowed):
         raise ConfigError("credential_material_forbidden", f"{path}: {secret}")
     if "request" in request:
@@ -88,11 +88,28 @@ def _validate_expectation(schema: Any, path: list[str | int] | None = None) -> N
             _validate_expectation(value, [*path, key, index])
 
 
+def success_branch(expect: dict) -> dict | None:
+    """The expectation branch that describes a successful reply, if any.
+
+    An `any_of` step may accept a rejection as one legal outcome, so callers
+    that ask "did this step expect success?" must look at every branch instead
+    of reading a single status field.
+    """
+    for branch in expect.get("any_of") or [expect]:
+        if branch.get("status") == 200:
+            return branch
+    return None
+
+
 def _validate_case(case: dict, path: Path, root: Path, sources: dict) -> None:
     if case["source"]["id"] not in sources:
         raise ConfigError("case_invalid", f"unknown source for {case['id']}", path=["source", "id"])
-    if case["capability"] != path.parent.relative_to(root / "capabilities").as_posix():
-        raise ConfigError("case_invalid", "capability must match directory", path=["capability"])
+    # The directory is the pipeline stage, and the case's own `stage` must agree
+    # with it: that is what makes eval/render/ answer "what runs at rendering"
+    # without trusting a field a reader cannot see. `capability` stays a
+    # descriptive taxonomy and is no longer tied to a location.
+    if case["stage"] != path.parent.name:
+        raise ConfigError("case_invalid", "stage must match directory", path=["stage"])
     for index, link in enumerate(case["knowledge"]):
         if not safe_path(root, link).is_file():
             raise ConfigError("case_invalid", f"missing knowledge {link}", path=["knowledge", index])
@@ -109,7 +126,7 @@ def _validate_case(case: dict, path: Path, root: Path, sources: dict) -> None:
             expect = step["expect"]
             if "continue_from" in step:
                 binding = step["continue_from"]
-                if binding["step"] >= index or case["steps"][binding["step"]]["expect"]["status"] != 200:
+                if binding["step"] >= index or success_branch(case["steps"][binding["step"]]["expect"]) is None:
                     raise ConfigError("case_invalid", "continuation must reference a previous successful step", path=["continue_from", "step"])
                 if len({row["name"] for row in binding["tool_results"]}) != len(binding["tool_results"]):
                     raise ConfigError("case_invalid", "canned tool result names must be unique", path=["continue_from", "tool_results"])
@@ -138,11 +155,11 @@ def _scan_cases(root: Path, files: list[str] | None = None, ids: list[str] | Non
         raise ConfigError("case_invalid", "invalid capability case schema") from exc
     validator = Draft202012Validator(schema)
     sources = read_yaml(root / "sources/provenance.yaml").get("sources", {})
-    paths = sorted({safe_path(root, file) for file in files}) if files else sorted((root / "capabilities").rglob("cases.jsonl"))
+    paths = sorted({safe_path(root, file) for file in files}) if files else sorted((root / "eval").rglob("cases.jsonl"))
     cases, diagnostics, seen, found = [], [], set(), set()
     for path in paths:
-        if not path.is_relative_to(root / "capabilities") or path.name != "cases.jsonl":
-            raise ConfigError("path_invalid", "lint files must be capability-owned cases.jsonl")
+        if not path.is_relative_to(root / "eval") or path.name != "cases.jsonl":
+            raise ConfigError("path_invalid", "lint files must be stage-owned eval/<stage>/cases.jsonl")
         relative = path.relative_to(root).as_posix()
         try:
             lines = path.read_text(encoding="utf-8").split("\n")
@@ -325,7 +342,7 @@ def build_plan(cases: list[dict[str, Any]], *, model: str, repeat: int = 1,
             if mode == "stream":
                 required.add("streaming")
             # A rejection probe must still run when the malformed feature is not supported.
-            if step["expect"]["status"] != 200:
+            if success_branch(step["expect"]) is None:
                 continue
             required.update(request_features(request))
             thinking = request.get("thinking")

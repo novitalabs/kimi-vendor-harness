@@ -1,0 +1,577 @@
+# Failure-code registry.
+#
+# Every code a run can emit, with the pipeline stage that owns it. `stage`
+# names a page under knowledge/pipeline/. tests/unit/test_failure_registry.py
+# fails if the source and this file disagree in either direction.
+schema_version: 1
+codes:
+  - code: adapter_configuration_invalid
+    family: problem
+    stage: component
+  - code: adapter_encoding_invalid
+    family: problem
+    stage: component
+  - code: adapter_exit_nonzero
+    family: problem
+    stage: component
+  - code: adapter_io_failed
+    family: problem
+    stage: component
+  - code: adapter_output_limit
+    family: problem
+    stage: component
+  - code: adapter_result_count_mismatch
+    family: problem
+    stage: component
+  - code: adapter_result_invalid
+    family: problem
+    stage: component
+  - code: adapter_result_missing
+    family: problem
+    stage: component
+  - code: adapter_start_failed
+    family: problem
+    stage: component
+  - code: adapter_timeout
+    family: problem
+    stage: component
+  - code: alternative_none_matched
+    family: problem
+    stage: assemble
+  - code: arguments_history_repeated
+    family: problem
+    stage: normalize
+  - code: arguments_invalid
+    family: config
+    stage: authoring
+  - code: arguments_json_invalid
+    family: problem
+    stage: constrain
+  - code: arguments_object_required
+    family: problem
+    stage: constrain
+  - code: arguments_schema_mismatch
+    family: problem
+    stage: constrain
+  - code: case_invalid
+    family: problem
+    stage: authoring
+  - code: choice_index_invalid
+    family: wire
+    stage: assemble
+  - code: command_invalid
+    family: config
+    stage: authoring
+  - code: comparison_scope_invalid
+    family: config
+    stage: authoring
+  - code: completion_cap_exceeded
+    family: problem
+    stage: usage
+  - code: component_boundary_unknown
+    family: config
+    stage: component
+  - code: component_legacy_boundary
+    family: config
+    stage: component
+  - code: component_value_mismatch
+    family: problem
+    stage: component
+  - code: component_vectors_invalid
+    family: problem
+    stage: component
+  - code: component_vectors_required
+    family: config
+    stage: component
+  - code: configuration_invalid
+    family: config
+    stage: authoring
+  - code: content_empty_key
+    family: problem
+    stage: structured
+  - code: content_json_invalid
+    family: problem
+    stage: structured
+  - code: content_literal_missing
+    family: problem
+    stage: render
+  - code: content_object_required
+    family: problem
+    stage: structured
+  - code: content_schema_mismatch
+    family: problem
+    stage: structured
+  - code: contract_unknown
+    family: config
+    stage: authoring
+  - code: credential_material_forbidden
+    family: config
+    stage: authoring
+  - code: credential_missing
+    family: config
+    stage: authoring
+  - code: envelope_created_invalid
+    family: wire
+    stage: assemble
+  - code: envelope_field_invalid
+    family: wire
+    stage: assemble
+  - code: envelope_object_invalid
+    family: wire
+    stage: assemble
+  - code: error_envelope_invalid
+    family: problem
+    stage: validate
+  - code: execute_ack_required
+    family: config
+    stage: authoring
+  - code: execution_stopped
+    family: problem
+    stage: authoring
+  - code: field_type_invalid
+    family: wire
+    stage: assemble
+  - code: finish_reason_invalid
+    family: problem
+    stage: sample
+  - code: finish_reason_mismatch
+    family: problem
+    stage: sample
+  - code: finish_reason_missing
+    family: wire
+    stage: assemble
+  - code: generation_filtered
+    family: problem
+    stage: sample
+  - code: generation_interrupted
+    family: problem
+    stage: sample
+  - code: http_status_mismatch
+    family: problem
+    stage: validate
+  - code: http_version_mismatch
+    family: problem
+    stage: assemble
+  - code: item_not_external
+    family: config
+    stage: authoring
+  - code: item_not_witnessed
+    family: config
+    stage: authoring
+  - code: local_io_invalid
+    family: error
+    stage: authoring
+  - code: marker_leaked
+    family: problem
+    stage: render
+  - code: message_role_invalid
+    family: wire
+    stage: assemble
+  - code: model_mismatch
+    family: config
+    stage: authoring
+  - code: multi_candidate_count_mismatch
+    family: problem
+    stage: assemble
+  - code: multi_candidate_finish_invalid
+    family: problem
+    stage: assemble
+  - code: multi_candidate_role_missing
+    family: problem
+    stage: assemble
+  - code: opt_in_ack_required
+    family: config
+    stage: authoring
+  - code: output_contract_invalid
+    family: config
+    stage: authoring
+  - code: output_truncated
+    family: problem
+    stage: sample
+  - code: parser_result_mismatch
+    family: problem
+    stage: component
+  - code: parser_vectors_invalid
+    family: problem
+    stage: component
+  - code: path_invalid
+    family: config
+    stage: authoring
+  - code: plan_drift
+    family: config
+    stage: authoring
+  - code: plan_integrity_invalid
+    family: config
+    stage: authoring
+  - code: plan_invalid
+    family: config
+    stage: authoring
+  - code: plan_material_forbidden
+    family: config
+    stage: authoring
+  - code: plan_override_invalid
+    family: config
+    stage: authoring
+  - code: plan_target_mismatch
+    family: config
+    stage: authoring
+  - code: plan_target_required
+    family: config
+    stage: authoring
+  - code: profile_invalid
+    family: config
+    stage: authoring
+  - code: prompt_comparison_unavailable
+    family: problem
+    stage: render
+  - code: prompt_delta_mismatch
+    family: problem
+    stage: render
+  - code: prompt_parity_mismatch
+    family: problem
+    stage: render
+  - code: prompt_tokens_mismatch
+    family: problem
+    stage: render
+  - code: public_turn_empty
+    family: problem
+    stage: sample
+  - code: reasoning_channel_field_missing
+    family: problem
+    stage: sample
+  - code: reasoning_disabled_ineffective
+    family: problem
+    stage: sample
+  - code: reasoning_presence_mismatch
+    family: problem
+    stage: sample
+  - code: renderer_tokens_mismatch
+    family: problem
+    stage: component
+  - code: renderer_vectors_invalid
+    family: problem
+    stage: component
+  - code: report_invalid
+    family: config
+    stage: authoring
+  - code: request_budget_exceeded
+    family: config
+    stage: authoring
+  - code: request_budget_exceeds_ceiling
+    family: problem
+    stage: authoring
+  - code: request_budget_invalid
+    family: config
+    stage: authoring
+  - code: requirement_missing
+    family: problem
+    stage: authoring
+  - code: requirements_invalid
+    family: config
+    stage: authoring
+  - code: response_byte_limit
+    family: wire
+    stage: assemble
+  - code: response_header_invalid
+    family: problem
+    stage: usage
+  - code: response_header_mismatch
+    family: problem
+    stage: usage
+  - code: response_header_missing
+    family: problem
+    stage: usage
+  - code: response_malformed
+    family: wire
+    stage: assemble
+  - code: response_utf8_invalid
+    family: wire
+    stage: render
+  - code: retest_case_unknown
+    family: config
+    stage: authoring
+  - code: retest_empty
+    family: config
+    stage: authoring
+  - code: retest_repeat_required
+    family: config
+    stage: authoring
+  - code: runner_error
+    family: problem
+    stage: authoring
+  - code: scenario_byte_limit
+    family: config
+    stage: normalize
+  - code: scenario_call_count_mismatch
+    family: config
+    stage: normalize
+  - code: scenario_dependency_invalid
+    family: config
+    stage: normalize
+  - code: scenario_message_limit
+    family: config
+    stage: normalize
+  - code: scenario_tool_unknown
+    family: config
+    stage: normalize
+  - code: selected_cases_unsupported
+    family: problem
+    stage: authoring
+  - code: selection_empty
+    family: config
+    stage: authoring
+  - code: selector_not_found
+    family: problem
+    stage: authoring
+  - code: service_access_invalid
+    family: config
+    stage: authoring
+  - code: stream_arguments_type_invalid
+    family: wire
+    stage: tool
+  - code: stream_channel_keys_overlap
+    family: problem
+    stage: sample
+  - code: stream_channels_overlap
+    family: wire
+    stage: sample
+  - code: stream_choice_count_invalid
+    family: wire
+    stage: assemble
+  - code: stream_content_after_tools
+    family: problem
+    stage: tool
+  - code: stream_content_type_invalid
+    family: wire
+    stage: assemble
+  - code: stream_data_after_done
+    family: wire
+    stage: assemble
+  - code: stream_data_after_finish
+    family: wire
+    stage: assemble
+  - code: stream_done_before_finish
+    family: wire
+    stage: assemble
+  - code: stream_done_missing
+    family: wire
+    stage: assemble
+  - code: stream_empty
+    family: problem
+    stage: assemble
+  - code: stream_envelope_changed
+    family: wire
+    stage: assemble
+  - code: stream_error_frame
+    family: problem
+    stage: assemble
+  - code: stream_finish_count_invalid
+    family: wire
+    stage: sample
+  - code: stream_finish_delta_invalid
+    family: wire
+    stage: assemble
+  - code: stream_finish_field_missing
+    family: wire
+    stage: sample
+  - code: stream_finish_reason_empty
+    family: wire
+    stage: sample
+  - code: stream_finish_usage_missing
+    family: problem
+    stage: usage
+  - code: stream_first_arguments_invalid
+    family: wire
+    stage: tool
+  - code: stream_first_content
+    family: problem
+    stage: assemble
+  - code: stream_first_tool_calls
+    family: problem
+    stage: assemble
+  - code: stream_id_format_invalid
+    family: problem
+    stage: assemble
+  - code: stream_internal_content_invalid
+    family: problem
+    stage: render
+  - code: stream_internal_content_position
+    family: problem
+    stage: render
+  - code: stream_internal_logprobs_invalid
+    family: problem
+    stage: render
+  - code: stream_internal_pending_logprob_invalid
+    family: problem
+    stage: render
+  - code: stream_internal_pending_prefix_short
+    family: problem
+    stage: render
+  - code: stream_internal_prefix_invalid
+    family: problem
+    stage: render
+  - code: stream_internal_think_close_missing
+    family: problem
+    stage: render
+  - code: stream_internal_token_ids_invalid
+    family: problem
+    stage: render
+  - code: stream_logprob_entry_invalid
+    family: problem
+    stage: assemble
+  - code: stream_logprobs_invalid
+    family: problem
+    stage: assemble
+  - code: stream_logprobs_position
+    family: problem
+    stage: assemble
+  - code: stream_logprobs_unexpected
+    family: problem
+    stage: assemble
+  - code: stream_reasoning_after_boundary
+    family: problem
+    stage: sample
+  - code: stream_role_missing
+    family: wire
+    stage: assemble
+  - code: stream_role_repeated
+    family: wire
+    stage: assemble
+  - code: stream_scenario_unobserved
+    family: problem
+    stage: assemble
+  - code: stream_stop_leaked
+    family: problem
+    stage: sample
+  - code: stream_thinking_boundary_missing
+    family: problem
+    stage: sample
+  - code: stream_tool_arguments_buffered
+    family: problem
+    stage: tool
+  - code: stream_tool_continuation_invalid
+    family: wire
+    stage: tool
+  - code: stream_tool_header_invalid
+    family: wire
+    stage: tool
+  - code: stream_tool_id_changed
+    family: wire
+    stage: tool
+  - code: stream_tool_id_reused
+    family: problem
+    stage: tool
+  - code: stream_tool_id_suffix
+    family: problem
+    stage: tool
+  - code: stream_tool_index_invalid
+    family: wire
+    stage: tool
+  - code: stream_tool_index_order
+    family: problem
+    stage: tool
+  - code: stream_tool_name_changed
+    family: wire
+    stage: tool
+  - code: stream_top_logprobs_invalid
+    family: problem
+    stage: assemble
+  - code: stream_usage_duplicate
+    family: wire
+    stage: usage
+  - code: stream_usage_invalid
+    family: problem
+    stage: usage
+  - code: stream_usage_order_invalid
+    family: wire
+    stage: usage
+  - code: stream_usage_position
+    family: problem
+    stage: usage
+  - code: stream_usage_summary_missing
+    family: problem
+    stage: usage
+  - code: stream_usage_summary_unrequested
+    family: problem
+    stage: usage
+  - code: timeout_invalid
+    family: config
+    stage: validate
+  - code: thinking_dialect_mismatch
+    family: config
+    stage: validate
+  - code: token_parameter_invalid
+    family: config
+    stage: validate
+  - code: tool_call_count_exceeded
+    family: problem
+    stage: constrain
+  - code: tool_call_forbidden
+    family: problem
+    stage: constrain
+  - code: tool_call_missing
+    family: problem
+    stage: tool
+  - code: tool_finish_mismatch
+    family: problem
+    stage: constrain
+  - code: tool_id_history_mismatch
+    family: problem
+    stage: normalize
+  - code: tool_id_invalid
+    family: problem
+    stage: constrain
+  - code: tool_name_empty
+    family: problem
+    stage: constrain
+  - code: tool_name_undeclared
+    family: problem
+    stage: tool
+  - code: tool_type_invalid
+    family: wire
+    stage: tool
+  - code: transport_failed
+    family: wire
+    stage: assemble
+  - code: usage_details_invalid
+    family: problem
+    stage: usage
+  - code: usage_total_mismatch
+    family: problem
+    stage: usage
+  - code: usage_value_invalid
+    family: problem
+    stage: usage
+  - code: utf8_replacement_char
+    family: problem
+    stage: render
+  - code: official_suite_authorization_required
+    family: problem
+    stage: authoring
+  - code: official_suite_checkout_invalid
+    family: config
+    stage: authoring
+  - code: official_suite_count_mismatch
+    family: problem
+    stage: authoring
+  - code: official_suite_failed
+    family: problem
+    stage: authoring
+  - code: official_suite_output_unparsable
+    family: config
+    stage: authoring
+  - code: official_suite_timeout
+    family: problem
+    stage: authoring
+  - code: official_suite_unknown
+    family: config
+    stage: authoring
+  - code: official_suite_lfs_unfetched
+    family: problem
+    stage: authoring
+  - code: official_suite_not_comparable
+    family: problem
+    stage: authoring
+  - code: official_suite_report_invalid
+    family: config
+    stage: authoring

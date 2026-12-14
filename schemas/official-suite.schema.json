@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "official-suite.schema.json",
+  "title": "Official suite invocation report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "kind",
+    "suite",
+    "title",
+    "target",
+    "checkout",
+    "revision",
+    "command",
+    "official",
+    "official_result",
+    "official_note",
+    "executed",
+    "counts",
+    "unfetched_lfs",
+    "exit_code",
+    "collected",
+    "comparable",
+    "breakdown",
+    "mode",
+    "match",
+    "endpoint_requests",
+    "status",
+    "problems",
+    "note"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "kind": {
+      "const": "official_suite"
+    },
+    "suite": {
+      "type": "string",
+      "minLength": 1
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "target": {
+      "type": "string",
+      "minLength": 1
+    },
+    "checkout": {
+      "type": "string",
+      "minLength": 1
+    },
+    "command": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "official": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "official_result": {
+      "type": "string",
+      "minLength": 1
+    },
+    "executed": {
+      "type": "boolean"
+    },
+    "counts": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "exit_code": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "match": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "endpoint_requests": {
+      "description": "Always null: the suite owns its own traffic, so this repository cannot count it.",
+      "type": "null"
+    },
+    "status": {
+      "enum": [
+        "passed",
+        "failed",
+        "blocked"
+      ]
+    },
+    "problems": {
+      "type": "array",
+      "items": {
+        "$ref": "problem.schema.json"
+      }
+    },
+    "tail": {
+      "type": "string"
+    },
+    "note": {
+      "type": "string",
+      "minLength": 1
+    },
+    "unfetched_lfs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "official_note": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "revision": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "collected": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "comparable": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "mode": {
+      "enum": [
+        "official",
+        "endpoint_only"
+      ]
+    },
+    "breakdown": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "collected",
+        "offline",
+        "endpoint"
+      ],
+      "properties": {
+        "collected": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "offline": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "endpoint": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

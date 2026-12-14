@@ -39,11 +39,25 @@ def validate_step(step: dict, request: dict, *, mode: str | None = None) -> None
         raise ConfigError("case_invalid", "canonical thinking=true requires an explicit verified effort", path=["effort"])
     if "effort" in step and (not step.get("thinking") or step["effort"] == "none"):
         raise ConfigError("case_invalid", "effort requires thinking=true and a non-none effort", path=["effort"])
+    if "thinking_keep" in step and step.get("thinking") is not True:
+        raise ConfigError("case_invalid", "thinking_keep requires canonical thinking=true", path=["thinking_keep"])
     expect = step.get("expect", {"status": 200})
-    if mode is not None:
-        _validate_stream_checks(expect, request, mode)
-    if expect["status"] != 200:
-        return  # Preserve raw malformed/alias rejection probes.
+    # An any_of step is several complete expectations; each branch is checked on
+    # its own so a broken branch cannot hide behind a working one.
+    for branch in expect.get("any_of") or [expect]:
+        if mode is not None:
+            _validate_stream_checks(branch, request, mode)
+        if branch.get("multi_candidate"):
+            requested = request.get("n")
+            if requested != branch["multi_candidate"]["n"]:
+                raise ConfigError("case_invalid", "multi_candidate must match request n",
+                                  path=["expect", "multi_candidate", "n"])
+        if branch["status"] != 200:
+            continue  # Preserve raw malformed/alias rejection probes.
+        _validate_success_expectation(branch, step, request)
+
+
+def _validate_success_expectation(expect: dict, step: dict, request: dict) -> None:
     choice = request.get("tool_choice")
     if choice in ("required", "none") and expect.get("tools", choice) != choice:
         raise ConfigError("case_invalid", "expect.tools contradicts request.tool_choice", path=["expect", "tools"])

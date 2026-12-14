@@ -81,6 +81,27 @@
                 "type": "object"
               }
             },
+            "misplaced_reasoning": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "http_version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "matched_alternative": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "alternatives": {
+              "type": "object"
+            },
             "timing": {
               "type": "object"
             },

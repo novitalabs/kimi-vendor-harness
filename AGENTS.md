@@ -1,20 +1,44 @@
 # kimi-agentic-harness
 
-This repository is a long-lived Kimi agentic capability and regression harness.
-It is not a vendor acceptance platform and does not run BEAM, MMMU Pro, OCRBench,
-DeepSWE or model-quality score benchmarks.
+This repository is the engineering-acceptance and regression harness for the
+Kimi K3.1-Pro deployment. It does not implement accuracy scoring (KVV, OCRBench,
+MMMU Pro, Beam) or stress/SLA runs; those are launched or referenced from their
+own environments and their numbers never enter a case oracle.
+`kimi-k31-pro` is the only supported profile; do not add profiles for other Kimi
+models.
 
-- Organize cases by capability under `capabilities/`, not by official row.
+- Official acceptance rows are first class in `sources/requirements/`, in two
+  families: `工程验收<n>` for engineering rows and `精度验收-<job>` for accuracy
+  jobs. Cases live under `eval/<stage>/cases.jsonl`, one directory per pipeline
+  stage, and attach to rows as `witnesses`; do not make the catalog mirror the
+  document.
 - Keep each case once. Use tags, `likely_components`, `source`, `knowledge` and
   regression metadata for cross-cutting views.
 - Treat checkpoint encoder/tokenizer/config as the authority for prompt/token
   behavior. KVV and reference implementations are versioned sources, not a
   universal runtime dependency or K3.1 contract.
 - Keep official/KVV-derived cases small and adapted. Record original path,
-  commit and adaptation in the case; never imply complete official coverage.
+  commit and adaptation in the case. Coverage of a document is stated by the
+  registry (`wired`/`partial`/`gap`), never implied by a case count.
+- Some rows can only be answered by the vendor's own suite. Invoke it with
+  `suite run` from its pinned checkout; never vendor it, reimplement its tests or
+  score its numbers here. `match` means the suite printed the official tally, and
+  `endpoint_requests` stays `null` because the suite owns its traffic.
+- Updating a registry is a procedure, not an edit: follow
+  [docs/requirements-update.md](docs/requirements-update.md). Never demote
+  `mandatory` or delete a row to make validation pass; record a `gap` instead.
+- The pipeline pages in `knowledge/pipeline/` explain Kimi's mechanism per stage.
+  They deliberately name no engine source file: locating code is the adapting
+  agent's job. Keep them mechanism-and-contract, never a file map.
+- `knowledge/failures.yaml` must describe the source exactly. Adding or removing
+  an emitted code means updating it in the same change; the registry test fails
+  otherwise.
 - `kimi-harness` is the only installed test CLI: `plan`, `lint`, `doctor`, `run`,
-  `parser validate/run`, `renderer validate/run`, and offline `compare`.
-  Do not add legacy command aliases.
+  `items validate/entry`, `component list/validate/run`, `parser validate/run`,
+  `renderer validate/run`, `suite list/run`, and offline `compare`. Do not add
+  legacy aliases.
+  `items entry` prints an external suite's command and never executes or scores
+  it; the credential stays an environment-variable indirection.
   `plan`, `lint` and `doctor` are zero traffic. `plan --select` is a union;
   `--filter` narrows with AND and `--exclude` subtracts. Catalog/summary include
   file:line; only default JSON plans execute. Endpoint runs require explicit
@@ -31,7 +55,9 @@ DeepSWE or model-quality score benchmarks.
   `runs/`). Do not write a repository-local environment or test output.
 - Target profiles define obligations (required/optional/unsupported/unknown), not
   framework implementation progress. Missing claims are unknown and block bound
-  execution. `kimi-k31-pro` is a provisional blocked scaffold, not verified support.
+  execution. `kimi-k31-pro` is `ready`: it claims every capability the catalog
+  uses, so a passing gate run is engineering evidence for this deployment only,
+  not a claim about another Kimi model or about accuracy/stress results.
   Never weaken a required claim or oracle just to make a framework appear green.
   Canonical enabled thinking requires explicit effort; observation metadata must
   agree. Use focused `lint --file/--id` while editing and full lint before sharing.

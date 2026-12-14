@@ -31,8 +31,8 @@ Use [credentials.md](credentials.md). Do not enable shell tracing around secrets
 ## 1. Discover and select — zero traffic
 
 ```bash
-kimi-harness plan --model kimi-k3 --select all --format summary
-kimi-harness plan --model kimi-k3 --select role:gate --filter component:tool_parser --format catalog
+kimi-harness plan --model kimi-k31-pro --select all --format summary
+kimi-harness plan --model kimi-k31-pro --select role:gate --filter component:tool_parser --format catalog
 ```
 
 Use exact case ids for a bounded reproduction. Capability paths include their
@@ -49,8 +49,9 @@ No network health check is performed by planning, lint or doctor.
 
 Use the [case taxonomy](capability-taxonomy.md) for role/stage selectors and
 [bring-up guide](framework-bringup.md) for evidence-backed target obligations.
-Unknown contracts/provisional profiles block execution; never downgrade a
-requirement to hide unimplemented behavior. K3.1 Pro remains a blocked scaffold.
+Unknown contracts and non-`ready` profiles block execution; never downgrade a
+requirement to hide unimplemented behavior. `kimi-k31-pro` is the only supported
+profile and it is `ready`, so a blocked plan now means a real contract gap.
 
 ## 2. Freeze the approved specification — zero traffic
 
@@ -59,8 +60,8 @@ variables below refer to caller-chosen paths, not additional harness settings.
 
 ```bash
 kimi-harness plan \
-  --model kimi-k3 \
-  --select tool_call.choice.required \
+  --model kimi-k31-pro \
+  --select 共享-constrain-01 \
   --service-access "$ACCESS" \
   --max-requests 2 \
   --timeout 60 \

@@ -22,18 +22,18 @@ focused cases, not all checks of that priority. P1 and P2 diagnostics are
 separate from the required case summary. No priority flag or extra runner is
 needed.
 
-`streaming.channel_exclusivity` checks each non-terminal delta for at most one
+`共享-assemble-01` checks each non-terminal delta for at most one
 of `content`, `reasoning_content`, and `tool_calls`. A key counts even when its
 value is empty or null. That stricter key-presence check is why the probe is
 `opt_in`, not the fact that it requires a tool call. Execution needs
 `--allow-opt-in` in addition to the usual approval and budget checks. This is
-independent of `streaming.no_content_after_tools`, which checks the order of
+independent of `工程验收50-01`, which checks the order of
 standalone content frames. An empty `content` key on a tool frame is a
 channel-exclusivity failure, not an ordering failure; a standalone
 `content` frame after tool output is an ordering failure even
 when it carries only one key.
 
-`conversation_state.stream_tool_ids` asks for two lookups in one request.
+`共享-tool-01` asks for two lookups in one request.
 A single response-local tool slot can show index reset and ID continuity,
 but cannot show clustering. The required gate stays incomplete unless tool
 starts appear in separate frames; observed index or ID violations still fail.
@@ -43,15 +43,29 @@ The harness still requests a usage summary by default. An explicit
 `include_usage: false`. Cases that check usage placement read the finish
 and summary separately, before either can hide a missing or malformed field.
 
-`streaming.internal_content` checks that token IDs and selected logprobs are
+`共享-assemble-02` is the P0 envelope gate: no chunk may carry an `error` key
+mid-stream, and every chunk id must match `chatcmpl-` plus 24 lowercase hex
+characters. `工程验收38-01` (P1 diagnostic) requires the empty
+`reasoning_content` delta that paces clients, rejects reasoning after it, and
+rejects content or tool calls that start before it. `工程验收32-01`
+(P1 diagnostic) requests a `stop` marker and fails if that marker is delivered in
+`content`; it does not assert the pre-stop prefix length.
+
+`共享-render-02` checks that token IDs and selected logprobs are
 aligned on the choice. In the selected Kimi streams, the first three slots
 in stream order across entries and frames must carry the missing-score sentinel
-`-9999.0` in both thinking modes. A complete response with the expected delta
-channels but fewer than three aligned slots fails. Later scores must be finite
-and non-positive; both zero and the sentinel are allowed there. This does not
-verify checkpoint token identities or determine which later positions are missing.
+`-9999.0`. A complete response with the expected delta channels but fewer than
+three aligned slots fails. Later scores must be finite and non-positive; both
+zero and the sentinel are allowed there. The flat token-id prefix must also match
+the selected thinking mode: enabled starts `163587, 39964, 163589`
+(`[extra_id_1]think[extra_id_3]`), disabled starts `163587, 12092, 163589`
+(`[extra_id_1]response[extra_id_3]`). In thinking mode a tool call that opens
+before `163588, 39964, 163589` closes the think channel fails. A prefix shorter
+than three tokens is not compared; the pending-score check covers it. This does
+not verify checkpoint token identities or determine which later positions are
+missing.
 
-The separate `streaming.logprobs` check uses the public `choices[].logprobs`
+The separate `工程验收48-01` check uses the public `choices[].logprobs`
 field on a text-only request. Its selected and candidate token strings must be
 UTF-8 encodable even when their `bytes` field is null. Tool incrementality is
 measured in distinct SSE frames with argument payload, not HTTP writes or

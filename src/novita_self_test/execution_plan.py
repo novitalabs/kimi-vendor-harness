@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 
 from . import __version__
+from . import requirements as req
 from .case_catalog import build_plan, load_cases, load_profile, select_cases
 from .request_preparation import MAX_RESPONSE_BYTES, PreparedStep, prepare_steps, token_parameter
 from .config import ConfigError, ServiceAccess, canonical_hash, redact, safe_path, strict_json, workspace_root
@@ -26,8 +27,42 @@ def producer_identity(root: Path) -> dict[str, str]:
     return {"version": __version__, "source_sha256": canonical_hash({path.relative_to(root).as_posix(): file_hash(path) for path in files})}
 
 
+DIALECTS = {"kimi": "anthropic", "opensource": "opensource"}
+
+
+def check_thinking_dialect(model: str, service: ServiceAccess, plan: dict, cases: list[dict], root: Path) -> None:
+    """Refuse a dialect that cannot carry the selected case's thinking fields.
+
+    The two dialects are not interchangeable: `opensource` sends
+    `reasoning_effort` and never `thinking.keep`, so a thinking_keep case would
+    run without its subject on the wire and report a meaningless pass.
+    """
+    required = load_profile(model, root)["authority"].get("thinking_dialect", "either")
+    actual = DIALECTS.get(service.think_mode)
+    if required == "either" or actual == required:
+        return
+    needs = sorted(case["id"] for case in cases
+                   if any("thinking_keep" in step for step in case["steps"]))
+    if not needs:
+        return
+    raise ConfigError("thinking_dialect_mismatch",
+                      f"{model} requires the {required} thinking dialect; the target uses {service.think_mode}",
+                      expected={"think_mode": {"anthropic": "kimi", "opensource": "opensource"}[required]},
+                      actual={"think_mode": service.think_mode, "affected_cases": needs},
+                      path=["service_access", "think_mode"])
+
+
+def _requirement_paths(model: str, root: Path) -> list[str]:
+    try:
+        index = req.load_index(model, root=root)
+    except ConfigError:
+        return []
+    base = f"sources/requirements/{model}"
+    return [f"{base}/index.yaml", *(f"{base}/{revision}/items.yaml" for revision in index["documents"])]
+
+
 def _inputs(cases: list[dict], model: str, root: Path) -> dict[str, str]:
-    paths = {f"profiles/{model}.yaml", "sources/provenance.yaml"}
+    paths = {f"profiles/{model}.yaml", "sources/provenance.yaml", *_requirement_paths(model, root)}
     for case in cases:
         paths.add(case["file"])
         for step in case["steps"]:
@@ -65,7 +100,20 @@ def create_plan(*, model: str, selectors: list[str] | None = None,
                 root: Path | None = None, retest: dict | None = None) -> dict:
     root = (root or workspace_root()).resolve()
     load_profile(model, root)
-    selected = select_cases(load_cases(root), selectors, filters=filters, excludes=excludes)
+    cases = load_cases(root)
+    documents = req.load_documents(model, root=root)
+    # `item:` is a requirement-alias, resolved before case selector semantics so
+    # union/filter/exclude keep working unchanged.
+    selectors, expanded = req.resolve_item_selectors(selectors, documents, cases)
+    if expanded:
+        selectors = [*selectors, *sorted(set(expanded))]
+    filters, filter_expanded = req.resolve_item_selectors(filters, documents, cases)
+    excludes, exclude_expanded = req.resolve_item_selectors(excludes, documents, cases)
+    if filter_expanded:
+        filters = [*filters, *sorted(set(filter_expanded))]
+    if exclude_expanded:
+        excludes = [*excludes, *sorted(set(exclude_expanded))]
+    selected = select_cases(cases, selectors, filters=filters, excludes=excludes)
     return _freeze(selected, model=model, repeat=repeat, service=service,
                    max_requests=max_requests, timeout=timeout, root=root, retest=retest)[0]
 
@@ -82,12 +130,19 @@ def _freeze(cases: list[dict], *, model: str, repeat: int, service: ServiceAcces
     plan = build_plan(cases, model=model, repeat=repeat, root=root)
     if service is not None and service.model_family != model:
         raise ConfigError("model_mismatch", "service model_family does not match plan")
+    if service is not None:
+        check_thinking_dialect(model, service, plan, cases, root)
     if service is not None and plan["request_budget"] > max_requests:
         raise ConfigError("request_budget_exceeded", f"plan needs {plan['request_budget']} requests; ceiling is {max_requests}")
     prepared = prepare_steps(plan, service, root) if service is not None else []
     if before != _inputs(cases, model, root) or producer != producer_identity(root):
         raise ConfigError("plan_drift", "plan inputs changed during preparation; create a new plan")
-    plan.update(schema_version=4, kind="endpoint_plan", status="ready", producer=producer, inputs=before, retest=retest,
+    documents = req.load_documents(model, root=root)
+    selected_ids = {case["id"] for case in plan["cases"]}
+    plan.update(schema_version=5, kind="endpoint_plan", status="ready", producer=producer, inputs=before, retest=retest,
+                documents=[{"source": document["document"]["source"], "revision": document["document"]["revision"],
+                            "path": document["_path"]} for document in documents],
+                items=req.items_for_plan(documents, selected_ids),
                 target=service.public_dict() if service else None,
                 executable=service is not None and not any(value.endswith(":unknown") for case in plan["cases"] for value in case["missing_requirements"]),
                 execution=config, units=_unit_hashes(prepared),

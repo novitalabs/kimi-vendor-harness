@@ -1,12 +1,12 @@
 {
-  "model_family": "kimi-k3",
+  "model_family": "kimi-k31-pro",
   "base_url": "https://vendor.example/v1",
-  "served_model": "kimi-k3",
+  "served_model": "kimi-k31-pro",
   "api_key_env": "KIMI_API_KEY",
   "headers": {
     "X-Routing-Pool": "example"
   },
-  "think_mode": "opensource",
+  "think_mode": "kimi",
   "deployment_id": "deployment-reference",
   "runtime_id": "runtime-reference",
   "source_targets": [

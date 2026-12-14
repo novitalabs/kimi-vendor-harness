@@ -84,11 +84,16 @@
     },
     "stage": {
       "enum": [
-        "protocol",
-        "tooling",
-        "conversation",
-        "robustness",
-        "regression"
+        "validate",
+        "normalize",
+        "render",
+        "constrain",
+        "sample",
+        "tool",
+        "structured",
+        "assemble",
+        "usage",
+        "component"
       ]
     },
     "obligation": {

@@ -72,7 +72,7 @@ def test_partial_fix_and_incomplete_execution_do_not_claim_full_case_fix():
 
 def test_scenario_fingerprint_ignores_runtime_identity_not_oracle_or_dialect():
     case = load_cases()[0]
-    plan = build_plan([case], model="kimi-k3")
+    plan = build_plan([case], model="kimi-k31-pro")
     plan["target"] = {"runtime_id": "old", "think_mode": "opensource"}
     first = scenario_identity(case, plan)
     plan["target"]["runtime_id"] = "fixed-runtime"

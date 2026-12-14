@@ -18,3 +18,12 @@ evidence beyond a single endpoint count.
 Response headers/request ids are observability hints. Always preserve their
 actual values, not an invented normalised finish_reason or trace id. Framework
 adapter concurrency must not leak metadata between requests (KVV contextvar tests).
+
+`共享-usage-01` asserts presence of
+`X-Msh-ProviderDeployId` and an integer `X-Msh-Usage-Prompt-Tokens` equal to the
+final `usage.prompt_tokens`. `工程验收31-01`
+adds `X-Msh-Usage-Cached-Tokens` against
+`usage.prompt_tokens_details.cached_tokens`, including the `0` a cache miss must
+report. Both read the same-safe allowlisted header set and never echo unrelated
+headers; a header that disagrees with usage fails, while a differing deployment
+id is identity evidence, not a quality signal.

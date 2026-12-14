@@ -1,0 +1,444 @@
+schema_version: 1
+model: kimi-k31-pro
+document:
+  source: k31_stream_spec
+  revision: '2026-12-08'
+  title: Streaming Output Spec List for Vendor (P0/P1/P2)
+  locator_scheme: 优先级编号，如 P0.11 / P1.7 / P2.1；版本取 Changelog 最新条目日期
+  note: requirement 为官方条目原文摘录。witnesses 指向本仓库能真正判失败的 case； gap 表示现行用例无法判定该条，必须写明理由而不是默认通过。
+items:
+- id: 工程验收14
+  source: P0.1 include_usage=true 汇总帧
+  requirement: 所有候选结束后、[DONE] 之前额外发一帧 choices=[] 的 usage 汇总帧；usage 含 completion_tokens_details.reasoning_tokens 与 prompt_tokens_details.cached_tokens。
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: usage
+  witnesses:
+  - 共享-usage-02
+- id: 工程验收15
+  source: P0.2 usage 字段类型
+  requirement: 任意 usage 对象出现的位置，reasoning_tokens / cached_tokens / prompt_tokens / completion_tokens / total_tokens 必须是整数，不得为 null / 浮点数 / 字符串。
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: usage
+  witnesses:
+  - 共享-usage-02
+  - 工程验收15-01
+- id: 工程验收16
+  source: P0.3 工具调用续块仅含 index + function.arguments
+  requirement: 工具调用的续块只能含 index + function.arguments，不得携带 id / type / function.name。
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: tool
+  witnesses:
+  - 共享-assemble-05
+- id: 工程验收17
+  source: P0.4 结束帧 choices[0].usage 始终携带
+  requirement: 每路候选的结束帧 choices[0].usage 必须是一个 dict，与 stream_options.include_usage 设置无关。
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: usage
+  witnesses:
+  - 共享-usage-02
+  - 共享-usage-03
+- id: 工程验收18
+  source: P0.5 include_internal_content + internal_content.token_ids / logprobs
+  requirement: 启用后每个携带 content / reasoning_content / tool_calls 增量的帧在 choice 级携带 internal_content（与 delta 平级）；不得以 4xx 拒绝该选项。
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: render
+  witnesses:
+  - 共享-render-02
+- id: 工程验收19
+  source: P0.6 SSE 帧格式与终止标记
+  requirement: '每帧形如 data: <json>\n\n；正常结束发 data: [DONE]；Content-Type 必须为 text/event-stream。'
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: assemble
+  witnesses:
+  - 共享-assemble-04
+  - 共享-assemble-02
+- id: 工程验收20
+  source: P0.7 顶层必含字段
+  requirement: 任意帧必含 id / object / created / model / choices；object 必须为 "chat.completion.chunk"。
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: assemble
+  witnesses:
+  - 共享-assemble-04
+  - 共享-assemble-02
+- id: 工程验收21
+  source: P0.8 choice 必含字段
+  requirement: choices[].index / delta / finish_reason 三字段必须出现；结束帧 delta 为 {} 而非缺失。
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: assemble
+  witnesses:
+  - 共享-assemble-04
+  - 共享-assemble-05
+- id: 工程验收22
+  source: P0.9 首帧 delta.role
+  requirement: 每路候选的第一帧 delta.role 必须为字符串 "assistant"，finish_reason 必须为 null。
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: assemble
+  witnesses:
+  - 共享-assemble-04
+  - 共享-assemble-03
+- id: 工程验收23
+  source: P0.10 正文增量 delta.content
+  requirement: delta.content 必须是字符串；不得在 content 增量帧里同时携带 reasoning_content 或 tool_calls。
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: assemble
+  witnesses:
+  - 共享-assemble-01
+  - 共享-assemble-04
+- id: 工程验收24
+  source: P0.11 UTF-8 字节拼接安全
+  requirement: 任何一帧 delta.content 都不应包含 U+FFFD 或 lone surrogate；拼接后可 round-trip encode("utf-8")。
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: assemble
+  witnesses:
+  - 共享-assemble-04
+- id: 工程验收25
+  source: P0.12 思考增量 delta.reasoning_content 是字符串
+  requirement: thinking.type=enabled 时至少一帧 delta.reasoning_content 为非 null（允许空字符串），值类型必须是字符串；不得与 content 或 tool_calls 同帧。
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: sample
+  witnesses:
+  - 共享-assemble-04
+  - 共享-assemble-01
+- id: 工程验收26
+  source: P0.13 工具调用首块结构
+  requirement: 每个工具调用的首块必须同时携带 index + id + type + function.name + function.arguments=""；type 必须为 "function"。
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: tool
+  witnesses:
+  - 共享-assemble-05
+  - 共享-assemble-03
+- id: 工程验收27
+  source: P0.14 工具调用 index + arguments 拼接
+  requirement: tool_calls[].index 从 0 单调递增、相邻差为 1；新发出的 tool_call.id 必须全局唯一，不得与 message history 中已有 id 重复。
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: tool
+  witnesses:
+  - 共享-tool-01
+  - 共享-assemble-05
+  - 工程验收27-04
+  - 工程验收27-01
+  - 工程验收27-02
+  - 工程验收27-03
+- id: 工程验收28
+  source: P0.15 finish_reason 标准值
+  requirement: 未结束时为 null；结束时必须为 stop / length / tool_calls / content_filter 之一，扩展值见 P1.13。
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: assemble
+  witnesses:
+  - 共享-assemble-04
+  - 共享-assemble-05
+- id: 工程验收29
+  source: P0.16 n>1 多候选
+  requirement: n>1 时每路 index 走完整序列且每帧只有一个 choice；vendor 可以选择不支持 n>1 并在请求体校验阶段返回 400。
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: validate
+  witnesses:
+  - 共享-validate-02
+  notes: 本仓库采用文档明确允许的 vendor 拒绝兜底路径：n>1 → HTTP 400。
+- id: 工程验收30
+  source: P0.17 进流前错误
+  requirement: 进流前的鉴权/校验错误必须返回非 200 状态码与 application/json 的 error 对象，Content-Type 不能是 text/event-stream。
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: validate
+  witnesses:
+  - 工程验收30-05
+  - 共享-validate-03
+  - 工程验收30-01
+  - 工程验收30-02
+  - 工程验收30-03
+  - 工程验收30-04
+- id: 工程验收31
+  source: P0.18 usage 统计响应头
+  requirement: 每个响应必须携带 X-Msh-Usage-Prompt-Tokens 与 X-Msh-Usage-Cached-Tokens，值为非负十进制整数字符串，正常情况下分别等于最终 usage 的 prompt_tokens 与 prompt_tokens_details.cached_tokens。
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: usage
+  witnesses:
+  - 共享-usage-01
+  - 工程验收31-01
+- id: 工程验收32
+  source: P1.1 stop 序列范围
+  requirement: stop 序列只截断 delta.content，不影响 reasoning_content / tool_calls；停止序列本身不应出现在最终输出里。
+  group: feature
+  mandatory: false
+  entry: wire
+  coverage: wired
+  stage: sample
+  witnesses:
+  - 工程验收32-01
+- id: 工程验收33
+  source: P1.2 [DONE] 收尾
+  requirement: '正常结束时应当发 data: [DONE]；致命错误允许省略。'
+  group: feature
+  mandatory: false
+  entry: wire
+  coverage: wired
+  stage: assemble
+  witnesses:
+  - 共享-assemble-04
+  - 共享-assemble-05
+- id: 工程验收34
+  source: P1.3 顶层字段跨帧恒等
+  requirement: 同一次 completion 内所有帧的 id / object / created / model 值完全相同。
+  group: feature
+  mandatory: false
+  entry: wire
+  coverage: wired
+  stage: assemble
+  witnesses:
+  - 共享-assemble-04
+  - 共享-assemble-02
+- id: 工程验收35
+  source: P1.4 created 类型
+  requirement: created 必须是整数（Unix 秒，不是毫秒、不是字符串）。
+  group: feature
+  mandatory: false
+  entry: wire
+  coverage: wired
+  stage: assemble
+  witnesses:
+  - 共享-assemble-04
+- id: 工程验收36
+  source: P1.5 首帧 delta.content 键必现且不得包含 tool_calls
+  requirement: 首帧 delta.content 键必须出现，值为 "" 或 null；首帧不得包含 tool_calls。
+  group: feature
+  mandatory: false
+  entry: wire
+  coverage: wired
+  stage: assemble
+  witnesses:
+  - 共享-assemble-03
+- id: 工程验收37
+  source: P1.6 role 仅首帧出现
+  requirement: 后续增量帧与结束帧的 delta 中不得再出现 role 键。
+  group: feature
+  mandatory: false
+  entry: wire
+  coverage: wired
+  stage: assemble
+  witnesses:
+  - 共享-assemble-04
+- id: 工程验收38
+  source: P1.7 thinking 结束边界帧
+  requirement: 思考结束、正文开始之间必须发一个独立的 delta.reasoning_content="" 边界帧。
+  group: feature
+  mandatory: false
+  entry: wire
+  coverage: wired
+  stage: sample
+  witnesses:
+  - 工程验收38-01
+- id: 工程验收39
+  source: P1.8 function.arguments 键始终出现
+  requirement: 工具调用首块与所有续块，function.arguments 键都必须出现（值可为 ""），不得省略。
+  group: feature
+  mandatory: false
+  entry: wire
+  coverage: wired
+  stage: tool
+  witnesses:
+  - 共享-assemble-05
+- id: 工程验收40
+  source: P1.9 工具调用 index 聚簇
+  requirement: 同一候选内同一 tool_calls[].index 的所有块聚集出现，不与其他 index 的块交错。
+  group: feature
+  mandatory: false
+  entry: wire
+  coverage: wired
+  stage: tool
+  witnesses:
+  - 共享-tool-01
+- id: 工程验收41
+  source: P1.10 结束帧 delta == {}
+  requirement: 结束帧的 delta 必须是空对象 {}，不得含任何键。
+  group: feature
+  mandatory: false
+  entry: wire
+  coverage: wired
+  stage: assemble
+  witnesses:
+  - 共享-assemble-04
+  - 共享-assemble-05
+- id: 工程验收42
+  source: P1.11 每个 index 的 finish_reason 仅一次
+  requirement: 同一候选的 finish_reason 在整条流中只能出现一次。
+  group: feature
+  mandatory: false
+  entry: wire
+  coverage: wired
+  stage: assemble
+  witnesses:
+  - 共享-assemble-04
+- id: 工程验收43
+  source: P1.12 内容 / 结束分帧
+  requirement: 不得在同一帧里同时携带 delta 增量与非空 finish_reason。
+  group: feature
+  mandatory: false
+  entry: wire
+  coverage: wired
+  stage: assemble
+  witnesses:
+  - 共享-assemble-04
+- id: 工程验收44
+  source: P1.13 扩展 finish_reason
+  requirement: unexpected_state / malformed_byte_sequence / engine_overloaded / server_interrupted / repeat / unknown 六个扩展值是合法结束原因。
+  group: feature
+  mandatory: false
+  entry: wire
+  coverage: gap
+  stage: assemble
+  gap_reason: 扩展结束原因只在异常发生时出现，无法通过稳定请求合成；现行用例只把它们当作可接受值，没有正向见证。
+- id: 工程验收45
+  source: P1.14 汇总帧字段恒等
+  requirement: include_usage=true 时的汇总帧 id / object / created / model 与流内其他帧一致。
+  group: feature
+  mandatory: false
+  entry: wire
+  coverage: wired
+  stage: usage
+  witnesses:
+  - 共享-assemble-04
+- id: 工程验收46
+  source: P1.15 中间帧 usage 为 null
+  requirement: 非结束帧 / 非汇总帧的 choices[0].usage 必须为 null 或缺失，顶层 usage 也必须为 null。
+  group: feature
+  mandatory: false
+  entry: wire
+  coverage: wired
+  stage: usage
+  witnesses:
+  - 共享-usage-02
+- id: 工程验收47
+  source: P1.16 流式中不发只含 error 的 SSE 帧
+  requirement: '流式进行中的异常只能通过 finish_reason 表达，不得发 data: {"error": {...}} 帧。'
+  group: feature
+  mandatory: false
+  entry: wire
+  coverage: wired
+  stage: assemble
+  witnesses:
+  - 共享-assemble-02
+- id: 工程验收48
+  source: P1.17 logprobs 输出结构
+  requirement: 请求 logprobs=true 时，含实质内容的帧与结束帧携带 choices[0].logprobs，每项含 token / logprob / bytes / top_logprobs；仅含 role 的首帧不得携带。
+  group: feature
+  mandatory: false
+  entry: wire
+  coverage: wired
+  stage: sample
+  witnesses:
+  - 工程验收48-01
+- id: 工程验收49
+  source: P1.18 tool arguments 增量流式下发
+  requirement: arguments 必须以多个增量帧流式下发，不得缓冲倒出；嵌套对象中的长字符串同样必须分帧。
+  group: feature
+  mandatory: false
+  entry: wire
+  coverage: wired
+  stage: tool
+  witnesses:
+  - 工程验收49-01
+- id: 工程验收50
+  source: P1.19 工具调用后不得发送独立 content 帧
+  requirement: 一旦出现任一 tool_calls 增量，在其后、结束帧之前不得再发送独立的 delta.content 帧，文本为空或非空均不允许。
+  group: feature
+  mandatory: false
+  entry: wire
+  coverage: wired
+  stage: assemble
+  witnesses:
+  - 工程验收50-01
+- id: 工程验收51
+  source: P1.20 支持 HTTP/2 与 gzip 压缩请求
+  requirement: 'vendor 必须能通过 HTTP/2 接收 Content-Encoding: gzip 的 Chat Completions 请求；连接必须实际协商为 HTTP/2，返回 HTTP/1.1 视为不支持。'
+  group: feature
+  mandatory: false
+  entry: wire
+  coverage: wired
+  stage: validate
+  witnesses:
+  - 工程验收51-01
+  notes: '用例实际提供 HTTP/2 与 Content-Encoding: gzip 请求体，并断言连接协商结果为 HTTP/2；服务以 HTTP/1.1 应答即判失败，不按降级接受。'
+- id: 工程验收52
+  source: P2.1 id 形如 chatcmpl-<24 hex ObjectId>
+  requirement: id 应当以 chatcmpl- 开头，后接 24 位十六进制 ObjectId。
+  group: feature
+  mandatory: false
+  entry: wire
+  coverage: wired
+  stage: assemble
+  witnesses:
+  - 共享-assemble-02
+- id: 工程验收53
+  source: P2.2 tool_call.id 形如 <func_name>_<idx>
+  requirement: 新的 tool_call.id 形如 <func_name>_<global_index>，global_index 跨 message history 取全局序号，不得按 chunk 或单条 message 重置；API 层可见的 id 不得原样写入 tokenized context。
+  group: feature
+  mandatory: false
+  entry: wire
+  coverage: wired
+  stage: tool
+  witnesses:
+  - 共享-tool-01
+- id: 工程验收54
+  source: P2.3 默认不发汇总帧
+  requirement: 请求里没有设 stream_options.include_usage=true 时，不得额外发 choices=[] 的 usage 汇总帧。
+  group: feature
+  mandatory: false
+  entry: wire
+  coverage: wired
+  stage: usage
+  witnesses:
+  - 共享-usage-03

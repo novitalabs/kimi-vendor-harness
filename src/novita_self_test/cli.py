@@ -12,6 +12,11 @@ from .contracts import error_result, exit_code, issue, json_text, validate_contr
 from .parser_conformance import DEFAULT_VECTORS, run_adapter, validate_vectors
 from .execution_plan import create_plan, load_plan, verify_plan
 from .renderer_conformance import run as run_renderer
+from .suite import (DEFAULT_TIMEOUT as DEFAULT_SUITE_TIMEOUT, load_suite_report,
+                    run_suite, suite_rows)
+from .component import describe as describe_components, run as run_component
+from .item_entry import render_entry
+from .requirements import validate_report as validate_requirements
 from .report_comparison import compare, load_report, failed_ids
 
 
@@ -27,20 +32,20 @@ def parser() -> argparse.ArgumentParser:
     root = ArgumentParser(prog="kimi-harness", description="Kimi capability and regression tests")
     commands = root.add_subparsers(dest="command", required=True)
     plan = commands.add_parser("plan", help="inspect cases and request budgets (no traffic)")
-    plan.add_argument("--model", default="kimi-k3")
+    plan.add_argument("--model", default="kimi-k31-pro")
     plan.add_argument("--select", action="append", help="union of ids, paths, globs or tag:/component:/role:/stage: selectors")
     plan.add_argument("--filter", action="append", help="AND refinement of the selected union")
     plan.add_argument("--exclude", action="append", help="subtract matching cases")
     plan.add_argument("--failed-from", type=Path, help="replan whole failed/inconclusive/not-run scenarios from a previous report; no automatic execution")
     plan.add_argument("--repeat", type=int, help="default 1; required explicitly with --failed-from")
-    plan.add_argument("--format", choices=("json", "summary", "catalog"), default="json")
+    plan.add_argument("--format", choices=("json", "summary", "catalog", "items"), default="json")
     plan.add_argument("--out", type=Path)
     plan.add_argument("--service-access", type=Path, help="bind a public target identity to make the plan executable")
     plan.add_argument("--max-requests", type=int, default=32)
     plan.add_argument("--timeout", type=float, default=120, help="freeze wall-clock seconds per HTTP request")
 
     lint = commands.add_parser("lint", help="validate case files/ids offline; no service or model required")
-    lint.add_argument("--file", action="append", help="repository-relative capabilities/**/cases.jsonl; default full catalog")
+    lint.add_argument("--file", action="append", help="repository-relative eval/<stage>/cases.jsonl; default full catalog")
     lint.add_argument("--id", action="append", help="validate exact case id within file/catalog scope")
 
     doctor = commands.add_parser("doctor", help="zero-traffic local preflight; does not prove endpoint health")
@@ -60,6 +65,44 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("--timeout", type=float, help="wall-clock seconds per HTTP request; cannot override a saved plan")
     run.add_argument("--execute", action="store_true", help="acknowledge endpoint traffic")
     run.add_argument("--allow-opt-in", action="store_true", help="also acknowledge explicitly tagged opt-in/long-history cases")
+    run.add_argument("--suite-report", action="append", type=Path, default=[],
+                     help="relay a saved official suite report into the item rollup (repeatable)")
+
+    items = commands.add_parser("items", help="official acceptance item registries; zero traffic")
+    items_sub = items.add_subparsers(dest="items_command", required=True)
+    items_validate = items_sub.add_parser("validate", help="validate every registry against the case catalog")
+    items_validate.add_argument("--model", default="kimi-k31-pro")
+    items_entry = items_sub.add_parser("entry", help="print an external suite's entry point; never runs it")
+    items_entry.add_argument("--model", default="kimi-k31-pro")
+    items_entry.add_argument("--item", action="append", required=True, help="item id (repeatable)")
+    items_entry.add_argument("--service-access", type=Path)
+
+    suite = commands.add_parser("suite", help="run a vendor-owned acceptance suite from a pinned checkout")
+    suite_sub = suite.add_subparsers(dest="suite_command", required=True)
+    suite_sub.add_parser("list", help="list the official suites and their official counts")
+    suite_run = suite_sub.add_parser("run", help="invoke one official suite and compare its counts")
+    suite_run.add_argument("--suite", required=True)
+    suite_run.add_argument("--checkout", type=Path, required=True, help="vendor suite repository root")
+    suite_run.add_argument("--service-access", type=Path, required=True)
+    suite_run.add_argument("--python", default="python", help="interpreter inside the suite environment")
+    suite_run.add_argument("--extra", action="append", default=[], help="extra pytest argument (repeatable)")
+    suite_run.add_argument("--timeout", type=float, default=DEFAULT_SUITE_TIMEOUT)
+    suite_run.add_argument("--execute", action="store_true",
+                           help="run the suite; without it only the resolved command is printed")
+    suite_run.add_argument("--endpoint-only", action="store_true",
+                           help="deselect tests that never reach the endpoint (diagnostic view)")
+    suite_run.add_argument("--out", type=Path, help="write the report here for a later `run --suite-report`")
+
+    component = commands.add_parser("component", help="offline component boundaries; zero endpoint traffic")
+    component_sub = component.add_subparsers(dest="component_command", required=True)
+    component_sub.add_parser("list", help="list boundaries and their golden provenance")
+    for action in ("validate", "run"):
+        entry = component_sub.add_parser(action)
+        entry.add_argument("--boundary", required=True)
+        entry.add_argument("--vectors", type=Path, help="override the bundled golden file")
+        if action == "run":
+            entry.add_argument("--adapter", required=True, help="executable consuming/emitting JSONL")
+            entry.add_argument("--timeout", type=float, default=30)
 
     conformance = commands.add_parser("parser", help="offline parser-vector validation and adapter execution")
     sub = conformance.add_subparsers(dest="parser_command", required=True)
@@ -94,6 +137,33 @@ def _saved_plan(args, service: ServiceAccess) -> dict:
     return plan
 
 
+def _items_view(plan: dict) -> dict:
+    """The requirement-row menu: what the official document asks, and what can fail it."""
+    rows = []
+    for item in plan.get("items", []):
+        rows.append({key: item[key] for key in
+                     ("id", "revision", "group", "mandatory", "entry", "coverage", "stage", "source",
+                      "requirement", "official_result", "method", "gap_reason", "witnesses", "selected_witnesses")})
+    counts: dict[str, int] = {}
+    for row in rows:
+        counts[row["coverage"]] = counts.get(row["coverage"], 0) + 1
+    return {"schema_version": 1, "kind": "requirement_items", "status": "ready", "endpoint_requests": 0,
+            "model": plan["model"], "documents": plan.get("documents", []), "coverage_counts": dict(sorted(counts.items())),
+            "items": rows,
+            "warning": "Requirement rows only. A row without a selected witness is not evidence and cannot pass."}
+
+
+def _items_summary_rows(plan: dict) -> list[str]:
+    lines = ["", "Requirement items:"]
+    for item in plan.get("items", []):
+        selected = len(item.get("selected_witnesses") or [])
+        total = len(item.get("witnesses") or [])
+        marker = "required" if item["mandatory"] else "optional"
+        lines.append(f"- {item['id']} | {item['group']}/{marker} | {item['coverage']} | "
+                     f"witnesses {selected}/{total} | {item['source']}")
+    return lines
+
+
 def _summary(plan: dict) -> str:
     lines = [f"Model: {plan['model']} ({plan['profile_status']})",
              f"Cases: {len(plan['cases'])}; requests: {plan['request_budget']}; output-token ceiling: {plan['max_output_tokens_budget']}",
@@ -111,6 +181,8 @@ def _summary(plan: dict) -> str:
         lines.append(f"  {case['title']} [{case['role']}/{case['stage']}; {case['obligation']}; {case['determinism']}]")
         lines.append(f"  {case['file']}:{case['line']} | components: {', '.join(case['likely_components'])}")
         lines.append("  knowledge: " + ", ".join(case["knowledge"]))
+    if plan.get("items"):
+        lines.extend(_items_summary_rows(plan))
     return "\n".join(lines) + "\n"
 
 
@@ -131,6 +203,41 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "lint":
             output = lint_cases(files=args.file, ids=args.id)
             validate_contract(output, "lint.schema.json")
+        elif args.command == "items":
+            if args.items_command == "entry":
+                service = ServiceAccess.load(args.service_access) if args.service_access else None
+                output, text = render_entry(args.model, ["item:" + value for value in args.item], service)
+                validate_contract(output, "item-entry.schema.json")
+                text = text or json_text(output)
+            else:
+                output = validate_requirements(args.model)
+                validate_contract(output, "requirement-lint.schema.json")
+        elif args.command == "suite":
+            if args.suite_command == "list":
+                output = {"schema_version": 1, "kind": "official_suite_catalog", "status": "ready",
+                          "endpoint_requests": 0, "suites": suite_rows(),
+                          "warning": "Official suites run from their own checkout and own their traffic; "
+                                     "this repository only reads their counts."}
+                validate_contract(output, "official-suite-catalog.schema.json")
+            else:
+                service = ServiceAccess.load(args.service_access)
+                output = run_suite(args.suite, checkout=args.checkout, service=service,
+                                   execute=args.execute, python=args.python,
+                                   extra=args.extra, timeout=args.timeout,
+                                   endpoint_only=args.endpoint_only)
+                if args.out:
+                    args.out.write_text(json_text(output), encoding="utf-8")
+                validate_contract(output, "official-suite.schema.json")
+        elif args.command == "component":
+            if args.component_command == "list":
+                output = {"schema_version": 1, "kind": "component_catalog", "status": "ready",
+                          "endpoint_requests": 0, "boundaries": describe_components(),
+                          "warning": "Offline component boundaries only; endpoint behaviour needs a run."}
+                validate_contract(output, "component-catalog.schema.json")
+            else:
+                output = run_component(args.boundary, args.vectors, getattr(args, "adapter", None),
+                                       getattr(args, "timeout", 30))
+                validate_contract(output, "component-report.schema.json")
         elif args.command == "plan":
             retest = None
             if args.failed_from:
@@ -159,6 +266,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 output = catalog_view(plan)
                 validate_contract(output, "catalog.schema.json")
                 text = json_text(output)
+            elif args.format == "items":
+                output = _items_view(plan)
+                validate_contract(output, "requirement-catalog.schema.json")
+                text = json_text(output)
             else:
                 text = _summary(plan) if args.format == "summary" else json_text(plan)
             if args.out:
@@ -174,13 +285,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.plan:
                 plan = _saved_plan(args, access)
             else:
-                plan = create_plan(model=args.model or "kimi-k3", selectors=args.select,
+                plan = create_plan(model=args.model or "kimi-k31-pro", selectors=args.select,
                                    repeat=args.repeat if args.repeat is not None else 1,
                                    service=access, max_requests=args.max_requests if args.max_requests is not None else 32,
                                    timeout=args.timeout if args.timeout is not None else 120)
             ceiling = args.max_requests if args.max_requests is not None else plan["execution"]["max_requests"]
             execution_started = True
-            output = run_plan(plan, access, max_requests=ceiling, timeout=plan["execution"]["timeout_seconds"], allow_opt_in=args.allow_opt_in)
+            supplied = [load_suite_report(path) for path in args.suite_report]
+            output = run_plan(plan, access, max_requests=ceiling,
+                              timeout=plan["execution"]["timeout_seconds"],
+                              allow_opt_in=args.allow_opt_in, suite_reports=supplied)
         elif args.command == "doctor":
             if args.max_requests is not None and args.max_requests < 0:
                 raise ConfigError("request_budget_invalid", "max_requests must be nonnegative")
@@ -192,7 +306,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 plan = _saved_plan(args, access)
             else:
                 access = ServiceAccess.load(args.service_access) if args.service_access else None
-                plan = create_plan(model=args.model or "kimi-k3", selectors=args.select, service=access,
+                plan = create_plan(model=args.model or "kimi-k31-pro", selectors=args.select, service=access,
                                    max_requests=args.max_requests if args.max_requests is not None else 32)
                 if access:
                     secret = access.credential()

@@ -65,7 +65,7 @@ def exercise(out: Path) -> dict:
     env = {key: value for key, value in os.environ.items() if key.lower() not in {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}}
     env.update(NO_PROXY="127.0.0.1,localhost", KIMI_DEMO_KEY="synthetic-loopback-only-key", NVST_RESULTS_ROOT=str(out / "runs"))
     access = out / "service-access.json"
-    access.write_text(json.dumps({"model_family": "kimi-k3", "base_url": f"http://127.0.0.1:{server.server_port}/v1", "served_model": "loopback-fake",
+    access.write_text(json.dumps({"model_family": "kimi-k31-pro", "base_url": f"http://127.0.0.1:{server.server_port}/v1", "served_model": "loopback-fake",
                                  "api_key_env": "KIMI_DEMO_KEY", "headers": {}, "think_mode": "opensource"}, indent=2) + "\n")
     plan_path = out / "plan.json"
 
@@ -83,7 +83,7 @@ def exercise(out: Path) -> dict:
         return value
 
     try:
-        plan = invoke("plan-stdout.json", ["plan", "--select", "tool_call.choice.required", "--service-access", str(access), "--max-requests", "2", "--timeout", "5", "--out", str(plan_path)], 0)
+        plan = invoke("plan-stdout.json", ["plan", "--select", "共享-constrain-01", "--service-access", str(access), "--max-requests", "2", "--timeout", "5", "--out", str(plan_path)], 0)
         if not plan["executable"] or plan["request_budget"] != 2:
             raise RuntimeError("unexpected plan")
         doctor = invoke("doctor.json", ["doctor", "--plan", str(plan_path), "--service-access", str(access)], 0)

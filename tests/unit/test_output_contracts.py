@@ -23,7 +23,7 @@ def test_all_output_schema_definitions_are_valid():
     (["plan"], "plan.schema.json", 0),
     (["plan", "--format", "catalog"], "catalog.schema.json", 0),
     (["lint"], "lint.schema.json", 0),
-    (["lint", "--file", "capabilities/missing/cases.jsonl"], "lint.schema.json", 1),
+    (["lint", "--file", "eval/missing/cases.jsonl"], "lint.schema.json", 1),
     (["plan", "--repeat", "-1"], "error.schema.json", 2),
     (["plan", "--max-requests", "-1"], "error.schema.json", 2),
     (["plan", "--timeout", "nan"], "error.schema.json", 2),
@@ -62,13 +62,13 @@ def test_contract_validation_rejects_missing_and_unknown_fields():
 def test_catalog_and_frozen_plan_share_strict_case_contract(field, value):
     from novita_self_test.case_catalog import load_cases
     from novita_self_test.execution_plan import create_plan
-    raw = json.loads((ROOT / "capabilities/tool_call/choice/cases.jsonl").read_text().split("\n")[0])
+    raw = json.loads((ROOT / "eval/constrain/cases.jsonl").read_text().split("\n")[0])
     validate_contract(raw, "capability-case.schema.json")
     changed = copy.deepcopy(raw)
     changed[field] = value
     with pytest.raises(ConfigError):
         validate_contract(changed, "capability-case.schema.json")
-    plan = create_plan(model="kimi-k3", selectors=[raw["id"]])
+    plan = create_plan(model="kimi-k31-pro", selectors=[raw["id"]])
     plan["cases"][0][field] = value
     with pytest.raises(ConfigError):
         validate_contract(plan, "plan.schema.json")
@@ -80,7 +80,7 @@ def test_catalog_and_frozen_plan_share_strict_case_contract(field, value):
 
 @pytest.mark.parametrize("field", ["arguments_json", "arguments_nonempty"])
 def test_removed_argument_flags_cannot_suggest_opt_out_of_shared_checks(field):
-    case = json.loads((ROOT / "capabilities/tool_call/choice/cases.jsonl").read_text().split("\n")[0])
+    case = json.loads((ROOT / "eval/constrain/cases.jsonl").read_text().split("\n")[0])
     case["steps"][0]["expect"][field] = False
     with pytest.raises(ConfigError):
         validate_contract(case, "capability-case.schema.json")
@@ -111,7 +111,7 @@ def test_broken_error_schema_still_produces_machine_error(monkeypatch, capsys):
 def test_post_start_io_error_does_not_claim_zero_requests(monkeypatch, tmp_path, capsys):
     from novita_self_test import cli
     path = tmp_path / "access.json"
-    path.write_text(json.dumps({"model_family": "kimi-k3", "base_url": "http://127.0.0.1:1/v1", "served_model": "fake",
+    path.write_text(json.dumps({"model_family": "kimi-k31-pro", "base_url": "http://127.0.0.1:1/v1", "served_model": "fake",
         "api_key_env": "CONTRACT_TEST_KEY", "headers": {}, "think_mode": "opensource"}))
     def broken(*args, **kwargs):
         raise OSError("synthetic artifact failure")

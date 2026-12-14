@@ -31,6 +31,16 @@ def token_parameter() -> str:
     return value
 
 
+def thinking_body(step: dict) -> dict:
+    """Author the client's thinking object; the vendor owns keep normalization."""
+    body: dict = {"type": "enabled", "effort": step.get("effort")}
+    keep = step.get("thinking_keep")
+    if keep == "omit":
+        return body
+    body["keep"] = keep or "all"
+    return body
+
+
 def materialize_step(step: dict, case: dict, service: ServiceAccess, mode: str, root: Path) -> dict:
     request = read_request(step, root)
     validate_step(step, request, mode=mode)
@@ -39,13 +49,16 @@ def materialize_step(step: dict, case: dict, service: ServiceAccess, mode: str, 
     request["model"] = service.served_model
     request.pop("max_tokens", None)
     request.pop("max_completion_tokens", None)
-    request[token_parameter()] = case["max_output_tokens"]
+    if not step.get("omit_token_parameter"):
+        # Omission is a contract probe for the server-side 131072 default. The
+        # declared cap still feeds the plan budget.
+        request[token_parameter()] = case["max_output_tokens"]
     if "thinking" in step:
         enabled, effort = step["thinking"], step.get("effort")
         if service.think_mode == "opensource":
             request["reasoning_effort"] = effort if enabled else "none"
         else:
-            request["thinking"] = {"type": "enabled", "keep": "all", "effort": effort} if enabled else {"type": "disabled"}
+            request["thinking"] = thinking_body(step) if enabled else {"type": "disabled"}
     request["stream"] = mode == "stream"
     if request["stream"]:
         # An explicit object owns the wire options, including deliberate omission.
@@ -61,15 +74,19 @@ def prepare_steps(plan: dict, service: ServiceAccess, root: Path) -> list[Prepar
         for repeat, group, index, mode, step in iter_case_steps(case, plan["repeat"]):
             request = materialize_step(step, case, service, mode, root)
             expect = copy.deepcopy(step["expect"])
-            if expect["status"] == 200:
+            # Each any_of branch that expects a success needs the same derived
+            # defaults a single-branch expectation gets.
+            for branch in expect.get("any_of") or [expect]:
+                if branch["status"] != 200:
+                    continue
                 tools = list(request.get("tools") or [])
                 for message in request["messages"]:
                     tools.extend(message.get("tools") or [])
                 declared = [tool["function"]["name"] for tool in tools]
-                if set(expect.get("tool_names", [])) - set(declared):
+                if set(branch.get("tool_names", [])) - set(declared):
                     raise ConfigError("case_invalid", f"{case['id']}: oracle names an undeclared tool")
-                expect.setdefault("tool_names", declared)
+                branch.setdefault("tool_names", declared)
                 if request.get("tool_choice") in ("required", "none"):
-                    expect["tools"] = request["tool_choice"]
+                    branch["tools"] = request["tool_choice"]
             prepared.append(PreparedStep(case, repeat, group, index, mode, step, request, expect))
     return prepared

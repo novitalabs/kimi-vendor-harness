@@ -1,0 +1,382 @@
+schema_version: 1
+model: kimi-k31-pro
+document:
+  source: k31_serving_requirements
+  revision: '2026-12-10'
+  title: K3.1 Serving Requirements — 一、工程验收 / Interface Results 与上线前条件
+  locator_scheme: 工程验收表行号 ENG-1..10（sheet 7ZVUi3，取「要求 / Requirements」列原文）；上线前条件 PRE-*；精度 sheet cPoUBI 的 11 行拆为 ACC-1.1..1.11；版本取本仓库最后核对官方文档的日期
+  note: 工程验收表是飞书电子表格（sheet 7ZVUi3），共 10 个数据行，含「要求 / Requirements」与「用途」两列；purpose 字段记录「用途」列原文，用于说明该行的判定场景。requirement 为中英并列时的中文原文，英文措辞与之冲突的地方记在 notes。
+items:
+- id: 工程验收0
+  source: 工程验收表 行 1（行号以数据行起算）
+  requirement: thinking 的参数：使用 anthropic style，在 request body 中加上 {"thinking":{"type":"enabled"}}。
+  purpose: 对齐要求
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: normalize
+  witnesses:
+  - 共享-normalize-02
+  - 共享-sample-03
+- id: 工程验收1
+  source: 工程验收表 行 2
+  requirement: 参数默认值和官方保持一致；默认开启 thinking，temperature：默认 1.0，修改为其他值应返回 HTTP 400。
+  purpose: 对齐要求
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: validate
+  witnesses:
+  - 工程验收1-01
+  - 共享-validate-01
+  notes: 中文原文写「修改为其他值应返回 HTTP 400」，同格英文写 An error must be returned if the value is out of range。两处口径不一致：本仓库按中文原文判定，thinking 模式下 temperature=0.6 必须被拒绝。若官方确认为「仅越界才拒绝」，此处需同步放宽。
+- id: 工程验收2
+  source: 工程验收表 行 3
+  requirement: max_tokens 默认值为 131072，允许用户修改。
+  purpose: 对齐要求
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: validate
+  witnesses:
+  - 工程验收2-01
+  - 工程验收2-02
+- id: 工程验收3
+  source: 工程验收表 行 4
+  requirement: 供应商默认不添加任何 System Prompt。
+  purpose: 对齐要求，可用 prompt tokens case 可验证
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: render
+  witnesses:
+  - 共享-render-01
+  notes: 官方注明可用 prompt tokens case 验证；共享-render-01 逐字复刻该请求，官方给定 prompt_tokens 应为 160，多一个供应商 system prompt 就会超出。prompt_rendering.literal_markers 不作为本行见证：它只观测 token 用量，无法证伪 system prompt 的存在。
+- id: 工程验收4
+  source: 工程验收表 行 5
+  requirement: '供应商应能够跑通 image 输入测试用例，覆盖多个维度：不同的 image_url 格式（字符串 vs {"url": ...}）、不同的 finish_reason（stop vs tool_call）、不同的 image_url 位置（role=user 与 role=tool）、支持最多 1000 张图片；测试用例有效期截止至 2027-03-18。'
+  purpose: image 输入要求
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: normalize
+  witnesses:
+  - 共享-normalize-01
+  - 工程验收4-02
+  - 工程验收4-01
+  - 工程验收4-28
+  - 工程验收4-03
+  - 工程验收4-14
+  - 工程验收4-21
+  - 工程验收4-22
+  - 工程验收4-23
+  - 工程验收4-24
+  - 工程验收4-25
+  - 工程验收4-26
+  - 工程验收4-27
+  - 工程验收4-04
+  - 工程验收4-05
+  - 工程验收4-06
+  - 工程验收4-07
+  - 工程验收4-08
+  - 工程验收4-09
+  - 工程验收4-10
+  - 工程验收4-11
+  - 工程验收4-12
+  - 工程验收4-13
+  - 工程验收4-15
+  - 工程验收4-16
+  - 工程验收4-17
+  - 工程验收4-18
+  - 工程验收4-19
+  - 工程验收4-20
+  notes: 25 条官方 image payload 逐条落成用例，原样回放（仅剥离 runner 拥有的 model/stream/token 上限字段）。覆盖官方声明的全部维度：1224 个 image part、object 形式 1208 / string 形式 16、user 位置 1188 / tool 位置 36、stop 19 / tool_calls 6、单请求最多 1000 张图。payload 内凭据样字符串已按仓库凭据规则脱敏。
+- id: 工程验收5
+  source: 工程验收表 行 6
+  requirement: 支持 trace id（OpenTelemetry）。
+  purpose: 用于日常 debug
+  group: operations
+  mandatory: true
+  entry: wire
+  coverage: gap
+  stage: null
+  gap_reason: 本仓库没有注入或解析 OpenTelemetry trace 的路径；trace id 是否透传需要抓取真实响应头，超出当前 wire 用例的观测面。
+- id: 工程验收6
+  source: 工程验收表 行 7
+  requirement: tokens 统计支持按 model_id 分类（text chat / image chat / text claw / image claw）。
+  purpose: 用于月度/季度对账
+  group: operations
+  mandatory: true
+  entry: wire
+  coverage: gap
+  stage: usage
+  gap_reason: 按 model_id 分类的用量统计是平台计量侧能力，单次 Chat Completions 响应无法观测；本仓库只能校验单请求 usage 本身。
+- id: 工程验收7
+  source: 工程验收表 行 8
+  requirement: '需要在 response header 中支持 "X-Msh-ProviderDeployId": <deployment id> 字段，用于显示大版本更新信息。'
+  purpose: 用于日常运维 oncall
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: usage
+  witnesses:
+  - 共享-usage-01
+- id: 工程验收8
+  source: 工程验收表 行 9
+  requirement: 支持 Streaming Output Spec List for Vendor 里定义的 P0 和 P1 要求并通过测试。
+  purpose: 对齐 API 实现
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: assemble
+  witnesses:
+  - 共享-assemble-04
+  - 共享-assemble-02
+  - 共享-render-02
+  - 共享-assemble-05
+  notes: 该行的逐条展开见 stream-2026-12-08/items.yaml；此处只记录行级见证。
+- id: 工程验收9
+  source: 工程验收表 行 10
+  requirement: 实现 New Model Feature Spec List for Vendor 里的 K3.1 功能并通过测试。
+  purpose: 支持 K3.1 涉及到的新功能，在 KVV 里包含验证
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: tool
+  witnesses:
+  - 共享-normalize-03
+  - 共享-constrain-01
+  - 共享-structured-01
+  - 共享-normalize-02
+  - 工程验收9-01
+  - 工程验收9-02
+  - 工程验收9-06
+  - 工程验收9-05
+  - 工程验收9-03
+  - 工程验收9-04
+  notes: 该行的逐条展开见 features-2026-12-10/items.yaml；此处只记录行级见证。
+- id: 工程验收10
+  source: K3.1 上线前供应商需满足的条件 — thinking mode
+  requirement: 需要同时支持 thinking mode 和非 thinking mode，通过 thinking.type = enabled/disabled 控制，默认是 enabled。官方不推荐使用 disabled，仅作为兼容性需求。thinking mode 下 thinking effort 支持 low、high、max 三档，默认 max。
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: sample
+  witnesses:
+  - 共享-sample-02
+  - 共享-sample-03
+  - 共享-sample-01
+- id: 工程验收11
+  source: K3.1 上线前供应商需满足的条件 — 参数默认值表
+  requirement: 参数默认值必须与官方一致：thinking mode 下 temperature 1.0 / top_p 0.95 / presence_penalty 0 / frequency_penalty 0 / n 1；disabled 下 temperature 0.6。
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: validate
+  witnesses:
+  - 共享-validate-01
+  - 工程验收11-01
+  - 共享-validate-02
+- id: 工程验收12
+  source: K3.1 上线前供应商需满足的条件 — Preserve thinking requirement
+  requirement: '在 Coding Agent / Claw 场景下保留全部历史思考。验证请求固定为三轮消息 + thinking {type: enabled, keep: all} + max_tokens 10240；Prompt tokens 应为 160，Response 中应含有与 request 完全一致的 5 个数字。'
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: render
+  witnesses:
+  - 共享-render-01
+  - 共享-normalize-02
+  official_result: prompt_tokens = 160；回复须原样给出 473 / 921 / 235 / 215 / 222 五个数字
+  notes: 共享-render-01 断言 prompt_tokens == 160；五个数字的复述目前无法稳定判定（模型可能拒绝逐字披露思考），因此该用例只断言 token 数与公开通道非空，数字复述作为人工核对项。
+- id: 工程验收13
+  source: K3.1 上线前供应商需满足的条件 — Tool call (openclaw) 测试用例
+  requirement: 供应商应该能处理 tool call 的测试用例。Openclaw 是 tool call 的一种特例，且比例较高。以下请求应该返回 finish_reason = "tool_calls"。
+  group: feature
+  mandatory: true
+  entry: wire
+  coverage: wired
+  stage: tool
+  witnesses:
+  - 工程验收13-10
+  - 工程验收13-12
+  - 工程验收13-02
+  - 工程验收13-09
+  - 工程验收13-04
+  - 工程验收13-05
+  - 工程验收13-06
+  - 工程验收13-07
+  - 工程验收13-11
+  - 工程验收13-08
+  - 工程验收13-01
+  - 工程验收13-03
+  notes: 12 条官方 OpenClaw payload 逐条落成用例，原样回放。最长 364 条消息、61 个工具声明；11 条断言 finish_reason = tool_calls，line 0 那条只断言请求被接受。payload 内凭据样字符串已按仓库凭据规则脱敏。
+- id: 精度验收-toolcall_thinking_effort-max
+  source: 2.1 Think Mode — toolcall_thinking_effort
+  requirement: KVV 精度：toolcall_thinking_effort，effort=max（参数：max_tokens=32768 / temperature=1.0 / top_p=0.95 / reasoning_effort=max）
+  group: precision
+  mandatory: true
+  entry: external
+  coverage: gap
+  stage: null
+  gap_reason: KVV 精度套件在 build server 的独立环境里执行，本仓库只打印入口命令，不做评分。
+  method: KVV（Kimi-Vendor-Verifier）
+  official_result: '0.977'
+- id: 精度验收-toolcall_thinking_effort-high
+  source: 2.1 Think Mode — toolcall_thinking_effort
+  requirement: KVV 精度：toolcall_thinking_effort，effort=high（参数：同上，effort：high）
+  group: precision
+  mandatory: true
+  entry: external
+  coverage: gap
+  stage: null
+  gap_reason: KVV 精度套件在 build server 的独立环境里执行，本仓库只打印入口命令，不做评分。
+  method: KVV（Kimi-Vendor-Verifier）
+  official_result: '0.975'
+- id: 精度验收-ocrbench_thinking_effort-max
+  source: 2.1 Think Mode — ocrbench_thinking_effort
+  requirement: KVV 精度：ocrbench_thinking_effort，effort=max（参数：max_tokens=16384 / temperature=1.0 / top_p=0.95 / reasoning_effort=max）
+  group: precision
+  mandatory: true
+  entry: external
+  coverage: gap
+  stage: null
+  gap_reason: KVV 精度套件在 build server 的独立环境里执行，本仓库只打印入口命令，不做评分。
+  method: KVV（Kimi-Vendor-Verifier）
+  official_result: '0.869'
+- id: 精度验收-ocrbench_thinking_effort-high
+  source: 2.1 Think Mode — ocrbench_thinking_effort
+  requirement: KVV 精度：ocrbench_thinking_effort，effort=high（参数：同上，effort：high）
+  group: precision
+  mandatory: true
+  entry: external
+  coverage: gap
+  stage: null
+  gap_reason: KVV 精度套件在 build server 的独立环境里执行，本仓库只打印入口命令，不做评分。
+  method: KVV（Kimi-Vendor-Verifier）
+  official_result: '0.872'
+- id: 精度验收-mmmu-pro_thinking_effort-max
+  source: 2.1 Think Mode — MMMU_pro_thinking_effort
+  requirement: KVV 精度：MMMU_pro_thinking_effort，effort=max（参数：max_tokens=65536 / temperature=1.0 / top_p=0.95 / reasoning_effort=max）
+  group: precision
+  mandatory: true
+  entry: external
+  coverage: gap
+  stage: null
+  gap_reason: KVV 精度套件在 build server 的独立环境里执行，本仓库只打印入口命令，不做评分。
+  method: KVV（Kimi-Vendor-Verifier）
+  official_result: '0.846'
+- id: 精度验收-mmmu-pro_thinking_effort-high
+  source: 2.1 Think Mode — MMMU_pro_thinking_effort
+  requirement: KVV 精度：MMMU_pro_thinking_effort，effort=high（参数：同上，effort：high）
+  group: precision
+  mandatory: true
+  entry: external
+  coverage: gap
+  stage: null
+  gap_reason: KVV 精度套件在 build server 的独立环境里执行，本仓库只打印入口命令，不做评分。
+  method: KVV（Kimi-Vendor-Verifier）
+  official_result: '0.829'
+- id: 精度验收-beam-1m
+  source: 2.1 Think Mode — Beam 1M
+  requirement: KVV 精度：Beam 1M（参数：effort：max，max_tokens default）
+  group: precision
+  mandatory: true
+  entry: external
+  coverage: gap
+  stage: null
+  gap_reason: KVV 精度套件在 build server 的独立环境里执行，本仓库只打印入口命令，不做评分。
+  method: KVV（Kimi-Vendor-Verifier）
+  official_result: '0.3896'
+- id: 精度验收-k3-features
+  source: 2.1 Think Mode — K3.1 new feature
+  requirement: KVV 精度：K3.1 new feature 用例组（参数：default max_tokens 或 case 里带）
+  group: precision
+  mandatory: true
+  entry: external
+  coverage: gap
+  stage: null
+  gap_reason: KVV 精度套件在 build server 的独立环境里执行，本仓库只打印入口命令，不做评分。
+  method: KVV:k3-features
+  official_result: 112 Pass，8 skipped
+  notes: '冻结构建复测（checkout 2839935，官方参数，串行）：108→54 passed / 60 failed / 8 skipped。60 条失败中除 response_format 的 prompt token 常量与 thinking.effort 优先级两簇外，主体是该服务对省略 temperature 的请求一律返回 400，用例在发出前即被拒绝，未触及渲染逻辑'
+- id: 精度验收-prompt-tokens
+  source: 2.1 Think Mode — Prompt tokens
+  requirement: KVV 精度：Prompt tokens 用例组（参数：default max_tokens 或 case 里带）
+  group: precision
+  mandatory: true
+  entry: external
+  coverage: gap
+  stage: null
+  gap_reason: KVV 精度套件在 build server 的独立环境里执行，本仓库只打印入口命令，不做评分。
+  method: KVV:prompt-tokens
+  official_result: 75 Pass
+  notes: '冻结构建复测（checkout 2839935，官方参数，串行）：149 passed / 71 failed。72 个 groundtruth 中 71 个省略 temperature（cases.jsonl 59 条仅 1 条带该字段，vision_cases.jsonl 13 条全无），失败数与之一一对应，即为 400 ’temperature must be 1 for kimi-k3.1-pro’。先前 220 passed / 0 failed 的测量早于该约束上线，不可作为渲染正确的证据'
+- id: 精度验收-params
+  source: 2.1 Think Mode — Params
+  requirement: KVV 精度：Params 用例组（参数：default max_tokens 或 case 里带）
+  group: precision
+  mandatory: true
+  entry: external
+  coverage: gap
+  stage: null
+  gap_reason: KVV 精度套件在 build server 的独立环境里执行，本仓库只打印入口命令，不做评分。
+  method: KVV:params
+  official_result: 19 Pass
+  notes: '冻结构建复测（checkout 2839935，官方参数，串行）：14 passed / 5 failed，全部为 400 ’temperature must be 1’：包括省略 temperature 与显式 temperature=0.6 两种。官方默认值表规定 disabled 模式默认与合法值均为 0.6，该取值被拒属契约违规'
+- id: 精度验收-tool-call-json-schema
+  source: 2.1 Think Mode — Tool call JSON schema
+  requirement: KVV 精度：Tool call JSON schema 用例组（参数：default max_tokens 或 case 里带）
+  group: precision
+  mandatory: true
+  entry: external
+  coverage: gap
+  stage: null
+  gap_reason: KVV 精度套件在 build server 的独立环境里执行，本仓库只打印入口命令，不做评分。
+  method: KVV:tool-call-json-schema
+  official_result: 490 Pass
+  notes: '冻结构建复测（checkout 2839935，官方参数，串行）：548 failed / 0 passed。该校验器不发 temperature，因此带 --thinking 运行时每个用例都在采样参数层被 400 拒绝，未触及工具 schema 或参数生成'
+- id: 精度验收-deepswe
+  source: 二、精度验收 — 2.2 Agent benchmark result
+  requirement: deepSWE 113 题，使用开源 pier 平台，配置参考 Kimi-Vendor-Verifier。
+  group: precision
+  mandatory: true
+  entry: external
+  coverage: gap
+  stage: null
+  gap_reason: Agent benchmark 由外部环境执行，本仓库只提供启动入口。
+  method: pier + deepSWE
+  official_result: score 75.5 avg@3；avg output tokens 102~103k
+- id: 精度验收-kimi-code-bench
+  source: 二、精度验收 — 2.2 Kimi code bench
+  requirement: Endpoint 准备好后交付给 kimi 团队进行闭源测试，受测方不可保存相关测试数据。
+  group: precision
+  mandatory: true
+  entry: external
+  coverage: gap
+  stage: null
+  gap_reason: 闭源测试，由 Kimi 团队执行，本仓库无法也不应执行。
+  method: Kimi code bench（闭源，交付 endpoint）
+  official_result: score 75.0 avg@5；avg output tokens 39.2K
+- id: 精度验收-capacity
+  source: 三、压力测试条款 / Stress Test
+  requirement: 压测由 Moonshot 执行：并发量与总 TPM 达到约定量，支持连续 24 小时压测；TTFT 与 OTPS 达标；期间不出现字符重复、工具调用重复、串台。
+  group: precision
+  mandatory: true
+  entry: external
+  coverage: gap
+  stage: null
+  gap_reason: 压测由 Moonshot 执行且受测方不得保存数据，本仓库只记录条款。
+  method: Moonshot 执行（闭源）
+  official_result: 容量稳定达标；TTFT / OTPS 符合约定；无重复与串台

@@ -1,16 +1,19 @@
 # Bring up Kimi on a new inference framework
 
 Implement a **verified target contract**, verify each boundary at the right
-layer, and retain a repair/regression trail. This is not vendor acceptance or
-a quality score. Use the [README](../README.md) for installation and the
+layer, and retain a repair/regression trail. Engineering acceptance is what this
+repository covers; accuracy scoring and stress/SLA runs stay in their own
+environments. Use the [README](../README.md) for installation and the
 [agent protocol](agent-use.md) for authorization, freeze/execute and stop rules.
 
 ## 1. Establish the model contract before running endpoint gates
 
-`profiles/kimi-k31-pro.yaml` is a **provisional, blocked scaffold**. It does not
-inherit K3/Flash feature support, special token ids, effort ranges or defaults.
-`plan --model kimi-k31-pro` can expose gaps without traffic, but target-bound
-execution is refused while selected claims or the protocol remain unknown.
+`profiles/kimi-k31-pro.yaml` is the **single ready profile**; this repository
+supports no other Kimi model. Its claims come from the vendor's K3.1 serving and
+streaming documents, so it carries the K3.1 token ids, effort range and defaults
+instead of inheriting them from K3. `plan --model kimi-k31-pro` exposes gaps
+without traffic, and target-bound execution is still refused while any selected
+claim or the protocol remains unknown.
 
 Obtain and record (do not invent):
 
@@ -27,7 +30,7 @@ Profile schema v2 has evidence-backed feature/effort claims:
 
 ```yaml
 features:
-  tool_call.choice.required:
+  共享-constrain-01:
     expectation: required
     evidence: ["<pinned API/source section reviewed by the maintainer>"]
 ```
@@ -36,10 +39,10 @@ Expectations are `required`, `optional`, `unsupported`, or `unknown`. Missing
 claims mean **unknown**. Known claims require nonempty evidence references;
 those references must be reviewed by a maintainer—the schema cannot verify a
 remote contract's truth. `authority` records checkpoint/encoder/tokenizer/API
-references and selected stream policy. Current runtime implements only the
-explicit `kimi-stream-244` policy; an unknown/new policy needs implementation
-and negative controls, not a convenient relabeling. A provisional profile also
-blocks execution. Promote to ready only after checking authority and scope.
+references and selected stream policy. Current runtime implements the explicit
+`kimi-stream-244` and `kimi-stream-k31` policies; an unknown policy needs
+implementation and negative controls, not a convenient relabeling. A non-`ready`
+profile blocks execution. Promote to ready only after checking authority and scope.
 
 These are **target obligations**, not current framework support. Do not remove
 or downgrade an unimplemented required claim to make tests disappear. Removing
@@ -144,10 +147,10 @@ request count, output ceiling, opt-in requirements, and then freeze a target-bou
 plan. Obtain explicit authorization before `run --execute`.
 
 ```bash
-kimi-harness plan --model kimi-k3 --select smoke --format summary
-kimi-harness plan --model kimi-k3 --select role:gate --format summary
-kimi-harness plan --model kimi-k3 --select stage:conversation --format summary
-kimi-harness plan --model kimi-k3 --select stage:regression --format summary
+kimi-harness plan --model kimi-k31-pro --select smoke --format summary
+kimi-harness plan --model kimi-k31-pro --select role:gate --format summary
+kimi-harness plan --model kimi-k31-pro --select stage:conversation --format summary
+kimi-harness plan --model kimi-k31-pro --select stage:regression --format summary
 ```
 
 Use the correct verified model profile, not K3 as a shortcut for K3.1 Pro.
@@ -185,7 +188,7 @@ Known protocol violations remain failed even when generation is incomplete.
 
 ## 4. Genuine response-bound multi-turn scenarios
 
-`conversation_state.bound_tool_roundtrip` has two turns in each wire mode, so
+`工程验收27-03` has two turns in each wire mode, so
 its full cost is **4 requests**. First it asks for one declared call. Next it
 copies the actual assistant content/reasoning/call id/name/arguments into history,
 appends the fixed canned tool result, and requests a structured continuation.
@@ -220,7 +223,7 @@ new target and get approval under the remaining aggregate budget. Do not replay
 stale target-bound plans or automatically retry invalid execution.
 
 ```bash
-kimi-harness plan --model kimi-k3 \
+kimi-harness plan --model kimi-k31-pro \
   --failed-from "$BASELINE_REPORT" --repeat 1 \
   --service-access "$NEW_ACCESS" --max-requests 4 --timeout 60 \
   --out "$RETEST_PLAN"

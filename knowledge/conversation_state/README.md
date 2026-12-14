@@ -15,7 +15,7 @@ Check history normalization → prompt renderer → id allocation → parser.
 - Historical Row 18 has two long requests (143/19 replayed messages). They remain
   opt-in expensive regressions with one pass, not hidden six-attempt acceptance.
 
-`conversation_state.bound_tool_roundtrip` adds a real two-step response-bound
+`工程验收27-03` adds a real two-step response-bound
 scenario in both wire modes (four requests). It preserves the actual generated
 call identity, appends an approved fixed result and checks the continuation.
 `continue_from` is declarative and bounded; no tools or generated commands are

@@ -94,7 +94,7 @@ def endpoint(monkeypatch, tmp_path):
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         thread.start()
-        access = ServiceAccess.from_dict({"model_family": "kimi-k3", "base_url": f"http://127.0.0.1:{server.server_port}/v1",
+        access = ServiceAccess.from_dict({"model_family": "kimi-k31-pro", "base_url": f"http://127.0.0.1:{server.server_port}/v1",
             "served_model": "fake", "api_key_env": "LOOPBACK_TEST_KEY", "headers": {}, "think_mode": "opensource"})
         try:
             yield access, requests
@@ -106,7 +106,7 @@ def endpoint(monkeypatch, tmp_path):
 
 
 def catalog_plan(*selectors, repeat=1):
-    return build_plan(select_cases(load_cases(ROOT), list(selectors)), model="kimi-k3", repeat=repeat, root=ROOT)
+    return build_plan(select_cases(load_cases(ROOT), list(selectors)), model="kimi-k31-pro", repeat=repeat, root=ROOT)
 
 
 def evidence(report, n=0):
@@ -159,7 +159,7 @@ def test_http_service_fail_fast_and_no_retry(endpoint, status, code, want):
 
 def test_expected_400_but_500_is_robustness_failure_and_stops(endpoint):
     with endpoint(lambda h, req, n: send(h, 500, {"error": {"message": "grammar crashed"}})) as (access, requests):
-        plan = catalog_plan("error_handling.invalid_schema", "tool_call.choice.none")
+        plan = catalog_plan("工程验收30-01", "工程验收56-02")
         report = runtime.run_plan(plan, access, max_requests=3)
         assert report["status"] == "failed"
         assert len(requests) == 1
@@ -169,7 +169,7 @@ def test_expected_400_but_500_is_robustness_failure_and_stops(endpoint):
 def test_http_malformed_200_keeps_raw_evidence(endpoint):
     body = completion([])
     with endpoint(lambda h, req, n: send(h, body=body)) as (access, requests):
-        report = runtime.run_plan(catalog_plan("structured_output.json_object"), access, max_requests=1)
+        report = runtime.run_plan(catalog_plan("工程验收57-01"), access, max_requests=1)
         assert report["status"] == "failed"
         assert len(requests) == 1
         assert json.loads(evidence(report)["response"]["raw"]) == body
@@ -193,7 +193,7 @@ def test_http_stream_lifecycle(endpoint, fault):
     if fault == "after_done":
         raw += sse([chunks[-1]], done=False)
     with endpoint(lambda h, req, n: send(h, raw=raw, stream=True)) as (access, requests):
-        report = runtime.run_plan(catalog_plan("streaming.tool_call_deltas"), access, max_requests=1)
+        report = runtime.run_plan(catalog_plan("共享-assemble-05"), access, max_requests=1)
         want = "passed" if fault == "healthy" else "incomplete" if fault == "missing_done" else "failed"
         assert report["status"] == want
         assert len(requests) == 1
@@ -223,7 +223,7 @@ def test_tool_arguments_at_sse_eof(endpoint, tmp_path, capsys, shape, finish_rea
     if shape in {"short_padded", "short_padded_split"}:
         compact = json.dumps({"label": "copper leaf"}, separators=(",", ":"))
         payload_length = len(compact)
-        floor = catalog_plan("streaming.tool_argument_fragments")["cases"][0]["steps"][0]["expect"]["stream_checks"]["tool_argument_streaming"]
+        floor = catalog_plan("工程验收49-01")["cases"][0]["steps"][0]["expect"]["stream_checks"]["tool_argument_streaming"]
         pad_length = floor - payload_length
         padding = (" \t\r\n" * pad_length)[:pad_length]
         key, value = compact.split(":", 1)
@@ -249,7 +249,7 @@ def test_tool_arguments_at_sse_eof(endpoint, tmp_path, capsys, shape, finish_rea
     with endpoint(lambda handler, _req, _n: send(handler, raw=raw, stream=True)) as (access, requests):
         path = tmp_path / "access.json"
         path.write_text(json.dumps(access.public_dict()))
-        assert main(["run", "--service-access", str(path), "--select", "streaming.tool_argument_fragments",
+        assert main(["run", "--service-access", str(path), "--select", "工程验收49-01",
                      "--execute", "--max-requests", "1"]) == exit_status
         report = json.loads(capsys.readouterr().out)
         assert len(requests) == report["actual_requests"] == report["planned_requests"] == 1
@@ -303,7 +303,7 @@ def test_tool_history_gate_requires_cluster_evidence(endpoint, tmp_path, capsys,
     with endpoint(lambda handler, _req, _n: send(handler, raw=sse(chunks), stream=True)) as (access, requests):
         access_path = tmp_path / "history-access.json"
         access_path.write_text(json.dumps(access.public_dict()))
-        assert main(["run", "--service-access", str(access_path), "--select", "conversation_state.stream_tool_ids",
+        assert main(["run", "--service-access", str(access_path), "--select", "共享-tool-01",
                      "--execute", "--max-requests", "1"]) == exit_status
         report = json.loads(capsys.readouterr().out)
         assert len(requests) == report["actual_requests"] == report["planned_requests"] == 1
@@ -351,11 +351,15 @@ def test_stream_diagnostic_exit_does_not_change_p0_gate(endpoint, tmp_path, caps
                     second["choices"][0]["delta"]["content"] = ""
                 chunks.extend([second, fragment])
         if internal:
+            # Wire the official mode-dependent opening sequence into the pending
+            # score slots: think 163587,39964,163589; non-think 163587,12092,163589.
+            opening = ([163587, 39964, 163589] if req.get("reasoning_effort") != "none"
+                       else [163587, 12092, 163589])
             chunks[0]["choices"][0]["internal_content"] = [
-                {"token_ids": [33], "logprobs": [-9999.0]}, {"token_ids": [71], "logprobs": [-9999.0]},
+                {"token_ids": [opening[0]], "logprobs": [-9999.0]}, {"token_ids": [opening[1]], "logprobs": [-9999.0]},
             ]
             pending_score = 0.0 if fault == "pending_zero" and req.get("reasoning_effort") == "max" else -9999.0
-            chunks[1]["choices"][0]["internal_content"] = [{"token_ids": [42, 47], "logprobs": [pending_score, 0.0]}]
+            chunks[1]["choices"][0]["internal_content"] = [{"token_ids": [opening[2], 47], "logprobs": [pending_score, 0.0]}]
             for chunk in chunks[2:]:
                 chunk["choices"][0]["internal_content"] = [{"token_ids": [81, 93], "logprobs": [-0.25, -9999.0]}]
         send(handler, raw=sse([*chunks, finish]), stream=True)
@@ -363,8 +367,8 @@ def test_stream_diagnostic_exit_does_not_change_p0_gate(endpoint, tmp_path, caps
     with endpoint(responder) as (access, requests):
         path, saved = tmp_path / "stream-access.json", tmp_path / "stream-plan.json"
         path.write_text(json.dumps(access.public_dict()))
-        diagnostic = "streaming.channel_exclusivity" if fault == "mixed_keys" else "streaming.no_content_after_tools"
-        assert main(["plan", "--service-access", str(path), "--select", "streaming.internal_content",
+        diagnostic = "共享-assemble-01" if fault == "mixed_keys" else "工程验收50-01"
+        assert main(["plan", "--service-access", str(path), "--select", "共享-render-02",
                      "--select", diagnostic, "--max-requests", "4", "--out", str(saved)]) == 0
         plan = json.loads(capsys.readouterr().out)
         assert main(["doctor", "--service-access", str(path), "--plan", str(saved)]) == 0
@@ -386,7 +390,7 @@ def test_stream_diagnostic_exit_does_not_change_p0_gate(endpoint, tmp_path, caps
         assert gate["required_cases"] == 1
         rows = [row["status"] for row in report["results"]]
         if fault == "pending_zero":
-            assert gate["status"] == "failed" and gate["failures"] == ["streaming.internal_content"]
+            assert gate["status"] == "failed" and gate["failures"] == ["共享-render-02"]
             assert rows == ["passed", "failed", "passed", "passed"]
             problem, = report["results"][1]["problems"]
             assert problem["code"] == "stream_internal_pending_logprob_invalid"
@@ -407,7 +411,7 @@ def test_stream_diagnostic_exit_does_not_change_p0_gate(endpoint, tmp_path, caps
 
 
 @pytest.mark.parametrize(("selector", "budget", "option"), [
-    ("streaming.internal_content", 3, "internal"), ("streaming.logprobs", 2, "logprobs"),
+    ("共享-render-02", 3, "internal"), ("工程验收48-01", 2, "logprobs"),
 ])
 def test_rejected_stream_options_fail_instead_of_skipping(endpoint, selector, budget, option):
     def reject(handler, req, _n):
@@ -454,7 +458,7 @@ def test_logprob_token_encoding_is_checked_independently_of_bytes(endpoint, faul
         send(handler, raw=sse([start, {"choices": [choice]}, finish]), stream=True)
 
     with endpoint(responder) as (access, requests):
-        report = runtime.run_plan(catalog_plan("streaming.logprobs"), access, max_requests=2)
+        report = runtime.run_plan(catalog_plan("工程验收48-01"), access, max_requests=2)
         want = "failed" if fault else "passed"
         assert report["status"] == want and len(requests) == report["actual_requests"] == 2
         assert [row["status"] for row in report["results"]] == [want, "passed"]
@@ -486,7 +490,7 @@ def test_http_timeout_retains_partial_or_done_bytes(endpoint, done):
         release.wait(2)
     try:
         with endpoint(stall) as (access, requests):
-            report = runtime.run_plan(catalog_plan("streaming.tool_call_deltas"), access, max_requests=1, timeout=0.5)
+            report = runtime.run_plan(catalog_plan("共享-assemble-05"), access, max_requests=1, timeout=0.5)
             assert report["status"] == "execution_invalid"
             assert len(requests) == 1
             response = evidence(report)["response"]
@@ -501,7 +505,7 @@ def test_http_timeout_retains_partial_or_done_bytes(endpoint, done):
 @pytest.mark.parametrize("content", ["[]", "null", "{}", '{"other":1}'])
 def test_http_tools_combination_rejects_wrong_json(endpoint, content):
     with endpoint(lambda h, req, n: send(h, body=completion(content))) as (access, requests):
-        report = runtime.run_plan(catalog_plan("structured_output.tools_combined"), access, max_requests=2)
+        report = runtime.run_plan(catalog_plan("工程验收57-06"), access, max_requests=2)
         assert report["status"] != "passed"
         assert report["results"][0]["status"] == "failed"
         assert any(p["code"] == "content_schema_mismatch" for p in report["results"][0]["problems"])
@@ -512,7 +516,7 @@ def test_http_secret_echo_redacts_stdout_markdown_json_and_raw(endpoint, tmp_pat
     with endpoint(lambda h, req, n: send(h, body=completion(calls=[call(name=key)]))) as (access, requests):
         path = tmp_path / "access.json"
         path.write_text(json.dumps(access.public_dict()))
-        assert main(["run", "--service-access", str(path), "--select", "tool_call.choice.required",
+        assert main(["run", "--service-access", str(path), "--select", "共享-constrain-01",
                      "--max-requests", "2", "--execute"]) == 1
         output = capsys.readouterr().out
         assert key not in output
@@ -536,7 +540,7 @@ def test_http_repeat_history_and_mode_override_are_isolated(endpoint):
         else:
             send(handler, body=completion(usage=usage))
     with endpoint(respond) as (access, requests):
-        report = runtime.run_plan(catalog_plan("usage.stream_consistency", repeat=2), access, max_requests=4)
+        report = runtime.run_plan(catalog_plan("工程验收15-01", repeat=2), access, max_requests=4)
         assert report["status"] == "passed"
         assert len(requests) == 4
         assert [request["stream"] for request in requests] == [False, True, False, True]
@@ -555,7 +559,7 @@ def test_frozen_agent_flow_reports_structured_failure_and_evidence(endpoint, tmp
     with endpoint(respond) as (access, requests):
         path, plan_path = tmp_path / "access.json", tmp_path / "plan.json"
         path.write_text(json.dumps(access.public_dict()))
-        assert main(["plan", "--select", "tool_call.choice.required", "--service-access", str(path),
+        assert main(["plan", "--select", "共享-constrain-01", "--service-access", str(path),
                      "--max-requests", "2", "--out", str(plan_path)]) == 0
         plan = json.loads(capsys.readouterr().out)
         validate_contract(plan, "plan.schema.json")
@@ -577,14 +581,14 @@ def test_frozen_agent_flow_reports_structured_failure_and_evidence(endpoint, tmp
 
 
 @pytest.mark.parametrize("override", [
-    ["--model", "kimi-k3"], ["--select", "all"], ["--repeat", "2"],
+    ["--model", "kimi-k31-pro"], ["--select", "all"], ["--repeat", "2"],
     ["--timeout", "120"], ["--max-requests", "3"],
 ])
 def test_frozen_plan_cli_rejects_expansion_or_reselection_with_zero_requests(endpoint, tmp_path, capsys, override):
     with endpoint(lambda h, req, n: send(h, body=completion())) as (access, requests):
         access_path, plan_path = tmp_path / "access.json", tmp_path / "plan.json"
         access_path.write_text(json.dumps(access.public_dict()))
-        assert main(["plan", "--select", "tool_call.choice.required", "--service-access", str(access_path),
+        assert main(["plan", "--select", "共享-constrain-01", "--service-access", str(access_path),
                      "--max-requests", "2", "--out", str(plan_path)]) == 0
         capsys.readouterr()
         assert main(["run", "--plan", str(plan_path), "--service-access", str(access_path), "--execute", *override]) == 2
@@ -619,8 +623,8 @@ def test_frozen_run_lowered_budget_and_missing_opt_in_ack_send_nothing(endpoint,
         access_path, plan_path = tmp_path / "access.json", tmp_path / "plan.json"
         access_path.write_text(json.dumps(access.public_dict()))
         for selector, ceiling, extra, expected in [
-            ("tool_call.choice.required", 2, ["--max-requests", "1"], "request_budget_exceeded"),
-            ("conversation_state.arguments_recovery_a", 1, [], "opt_in_ack_required"),
+            ("共享-constrain-01", 2, ["--max-requests", "1"], "request_budget_exceeded"),
+            ("工程验收27-01", 1, [], "opt_in_ack_required"),
         ]:
             assert main(["plan", "--service-access", str(access_path), "--select", selector,
                          "--max-requests", str(ceiling), "--out", str(plan_path)]) == 0
@@ -641,7 +645,7 @@ def test_invalid_utf8_retains_offsets_hash_and_timing_and_never_passes(endpoint)
         handler.end_headers()
         handler.wfile.write(payload)
     with endpoint(respond) as (access, requests):
-        report = runtime.run_plan(catalog_plan("reasoning.disabled"), access, max_requests=1)
+        report = runtime.run_plan(catalog_plan("共享-sample-02"), access, max_requests=1)
         assert report["status"] == "failed"
         value = evidence(report)["response"]
         assert value["invalid_utf8"][0]["bytes_hex"] == "ff"
@@ -674,7 +678,7 @@ def test_actual_service_call_identity_binds_to_canned_followup_and_is_frozen(end
         else:
             send(handler, body=completion(calls=[call(id="actual_generated_77")]))
     with endpoint(respond) as (access, requests):
-        plan = create_plan(model="kimi-k3", selectors=["conversation_state.bound_tool_roundtrip"], service=access, max_requests=4)
+        plan = create_plan(model="kimi-k31-pro", selectors=["工程验收27-03"], service=access, max_requests=4)
         assert plan["units"][1]["binding_sha256"]
         report = runtime.run_plan(plan, access, max_requests=4)
         assert report["status"] == "passed"
@@ -684,7 +688,7 @@ def test_actual_service_call_identity_binds_to_canned_followup_and_is_frozen(end
 
 def test_failed_parent_skips_bound_followup_without_spending_its_budget(endpoint):
     with endpoint(lambda h, req, n: send(h, body=completion(calls=[call(name="wrong")]))) as (access, requests):
-        plan = catalog_plan("conversation_state.bound_tool_roundtrip")
+        plan = catalog_plan("工程验收27-03")
         plan["cases"][0]["modes"] = ["nonstream"]
         plan["request_budget"] = 2
         report = runtime.run_plan(plan, access, max_requests=2)
@@ -708,7 +712,7 @@ def test_failed_report_replans_whole_case_for_new_runtime_and_compares_offline(e
         path, plan_path = tmp_path / "access.json", tmp_path / "plan.json"
         path.write_text(json.dumps(access.public_dict()))
         budget = str(2 * repeat)
-        assert main(["run", "--select", "tool_call.choice.required", "--repeat", str(repeat), "--service-access", str(path), "--max-requests", budget, "--execute"]) == 1
+        assert main(["run", "--select", "共享-constrain-01", "--repeat", str(repeat), "--service-access", str(path), "--max-requests", budget, "--execute"]) == 1
         first = json.loads(capsys.readouterr().out)
         before = Path(first["run_dir"]) / "report.json"
         changed = access.public_dict()
@@ -726,7 +730,7 @@ def test_failed_report_replans_whole_case_for_new_runtime_and_compares_offline(e
         plan = json.loads(capsys.readouterr().out)
         assert not plan["retest"]["repeat_changed"]
         assert plan["retest"]["baseline_units"] == 2 * repeat
-        assert [case["id"] for case in plan["cases"]] == ["tool_call.choice.required"]
+        assert [case["id"] for case in plan["cases"]] == ["共享-constrain-01"]
         assert len(requests) == 2 * repeat
         broken = False
         assert main(["run", "--plan", str(plan_path), "--service-access", str(path), "--execute"]) == 0
@@ -757,7 +761,7 @@ def test_cli_compare_reports_both_fixed_and_regressed_modes(endpoint, tmp_path, 
         reports = []
         for is_candidate in (False, True):
             candidate = is_candidate
-            assert main(["run", "--service-access", str(path), "--select", "tool_call.choice.required", "--max-requests", "2", "--execute"]) == 1
+            assert main(["run", "--service-access", str(path), "--select", "共享-constrain-01", "--max-requests", "2", "--execute"]) == 1
             value = json.loads(capsys.readouterr().out)
             reports.append(str(Path(value["run_dir"]) / "report.json"))
         assert len(requests) == 4
@@ -771,5 +775,5 @@ def test_cli_compare_reports_both_fixed_and_regressed_modes(endpoint, tmp_path, 
 def test_opt_in_requires_ack_before_any_http(endpoint):
     with endpoint(lambda h, req, n: send(h, body=completion())) as (access, requests):
         with pytest.raises(ConfigError, match="allow-opt-in"):
-            runtime.run_plan(catalog_plan("conversation_state.arguments_recovery_a"), access, max_requests=1)
+            runtime.run_plan(catalog_plan("工程验收27-01"), access, max_requests=1)
         assert not requests

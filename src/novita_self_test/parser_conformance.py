@@ -10,7 +10,7 @@ from .adapter_process import exchange
 from .contracts import issue
 from .parser_vectors import load_vectors
 
-DEFAULT_VECTORS = workspace_root() / "capabilities/prompt_rendering/k3-parser-conformance.jsonl"
+DEFAULT_VECTORS = workspace_root() / "eval/parser/k3-conformance.jsonl"
 
 
 def norm(value: Any) -> dict[str, Any]:

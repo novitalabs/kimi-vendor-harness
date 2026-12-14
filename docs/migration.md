@@ -10,7 +10,7 @@ Kimi agentic capability/regression harness.
 - K3/K3-Flash feature cases adapted from KVV: tool choice, dynamic tools,
   response formats, thinking fields, selected schema cases and prompt/stream
   contracts.
-- Kimi XTML parser vectors under `capabilities/prompt_rendering/`.
+- Kimi XTML parser vectors under `eval/parser/`.
 - K31 tool-call guide knowledge, decomposed by capability.
 
 ## Adapted

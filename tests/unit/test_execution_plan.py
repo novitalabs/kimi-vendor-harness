@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @pytest.fixture
 def checkout(tmp_path):
-    for name in ("src", "schemas", "capabilities", "knowledge", "profiles", "sources"):
+    for name in ("src", "schemas", "eval", "knowledge", "profiles", "sources"):
         shutil.copytree(ROOT / name, tmp_path / name, ignore=shutil.ignore_patterns("__pycache__"))
     for name in ("pyproject.toml", "uv.lock"):
         shutil.copyfile(ROOT / name, tmp_path / name)
@@ -26,7 +26,7 @@ def checkout(tmp_path):
 
 @pytest.fixture
 def service():
-    return ServiceAccess.from_dict({"model_family": "kimi-k3", "base_url": "http://127.0.0.1:1/v1",
+    return ServiceAccess.from_dict({"model_family": "kimi-k31-pro", "base_url": "http://127.0.0.1:1/v1",
         "served_model": "fake", "api_key_env": "PLAN_TEST_KEY", "headers": {}, "think_mode": "opensource",
         "deployment_id": "fake-deployment", "runtime_id": "fake-runtime", "source_targets": []})
 
@@ -37,7 +37,7 @@ def reseal(plan):
 
 
 def test_target_bound_plan_roundtrips_and_preserves_exact_wire_units(checkout, service):
-    plan = create_plan(model="kimi-k3", selectors=["smoke"], service=service, root=checkout, max_requests=13)
+    plan = create_plan(model="kimi-k31-pro", selectors=["smoke"], service=service, root=checkout, max_requests=13)
     validate_contract(plan, "plan.schema.json")
     path = checkout / "plan.json"
     path.write_text(json.dumps(plan))
@@ -55,12 +55,12 @@ def test_oversized_target_bound_plan_rejects_before_expanding_requests(checkout,
         pytest.fail("oversized plan materialized requests")
     monkeypatch.setattr(execution_plan, "prepare_steps", forbidden)
     with pytest.raises(ConfigError) as exc:
-        create_plan(model="kimi-k3", service=service, root=checkout, repeat=10**8, max_requests=2)
+        create_plan(model="kimi-k31-pro", service=service, root=checkout, repeat=10**8, max_requests=2)
     assert exc.value.code == "request_budget_exceeded"
 
 
 def test_discovery_plan_requires_explicit_target_before_execution(checkout, service):
-    plan = create_plan(model="kimi-k3", root=checkout)
+    plan = create_plan(model="kimi-k31-pro", root=checkout)
     assert plan["executable"] is False
     assert plan["target"] is None
     with pytest.raises(ConfigError) as exc:
@@ -75,7 +75,7 @@ def test_discovery_plan_requires_explicit_target_before_execution(checkout, serv
     lambda p: p["units"][0].update(request_sha256="0" * 64),
 ])
 def test_modified_plan_content_fails_integrity_without_trusting_budget(checkout, service, mutate):
-    plan = create_plan(model="kimi-k3", service=service, root=checkout)
+    plan = create_plan(model="kimi-k31-pro", service=service, root=checkout)
     mutate(plan)
     with pytest.raises(ConfigError) as exc:
         verify_plan(plan, service, root=checkout)
@@ -83,7 +83,7 @@ def test_modified_plan_content_fails_integrity_without_trusting_budget(checkout,
 
 
 def test_rehashed_plan_cannot_replace_catalog_requests_or_oracles(checkout, service):
-    plan = create_plan(model="kimi-k3", service=service, root=checkout)
+    plan = create_plan(model="kimi-k31-pro", service=service, root=checkout)
     plan["cases"][0]["steps"][0]["request"]["messages"][0]["content"] = "changed request"
     with pytest.raises(ConfigError) as exc:
         verify_plan(reseal(plan), service, root=checkout)
@@ -92,11 +92,11 @@ def test_rehashed_plan_cannot_replace_catalog_requests_or_oracles(checkout, serv
 
 @pytest.mark.parametrize("path", [
     "src/novita_self_test/capability_runtime.py", "schemas/capability-case.schema.json",
-    "profiles/kimi-k3.yaml", "sources/provenance.yaml", "capabilities/tool_call/choice/cases.jsonl",
-    "capabilities/conversation_state/fixtures/case-a-invalid-arguments.jsonl",
+    "profiles/kimi-k31-pro.yaml", "sources/provenance.yaml", "eval/constrain/cases.jsonl",
+    "eval/fixtures/conversation_state/case-a-invalid-arguments.jsonl",
 ])
 def test_file_byte_drift_is_rejected_even_if_semantics_are_identical(checkout, service, path):
-    plan = create_plan(model="kimi-k3", selectors=["tool_call.choice.required", "conversation_state.arguments_recovery_a"], service=service, root=checkout)
+    plan = create_plan(model="kimi-k31-pro", selectors=["共享-constrain-01", "工程验收27-01"], service=service, root=checkout)
     file = checkout / path
     file.write_bytes(file.read_bytes() + b"\n")
     with pytest.raises(ConfigError) as exc:
@@ -110,7 +110,7 @@ def test_file_byte_drift_is_rejected_even_if_semantics_are_identical(checkout, s
     ("deployment_id", "new-deployment"), ("runtime_id", "new-runtime"),
 ])
 def test_public_target_identity_is_bound(checkout, service, field, value):
-    plan = create_plan(model="kimi-k3", service=service, root=checkout)
+    plan = create_plan(model="kimi-k31-pro", service=service, root=checkout)
     with pytest.raises(ConfigError) as exc:
         verify_plan(plan, replace(service, **{field: value}), root=checkout)
     assert exc.value.code == "plan_target_mismatch"
@@ -118,7 +118,7 @@ def test_public_target_identity_is_bound(checkout, service, field, value):
 
 def test_credentials_can_rotate_without_being_embedded_in_plan(checkout, service, monkeypatch):
     monkeypatch.setenv("PLAN_TEST_KEY", "synthetic-before-key")
-    plan = create_plan(model="kimi-k3", service=service, root=checkout)
+    plan = create_plan(model="kimi-k31-pro", service=service, root=checkout)
     monkeypatch.setenv("PLAN_TEST_KEY", "synthetic-after-key")
     verify_plan(plan, service, root=checkout)
     assert "synthetic-before-key" not in json.dumps(plan)
@@ -128,7 +128,7 @@ def test_credentials_can_rotate_without_being_embedded_in_plan(checkout, service
 @pytest.mark.parametrize("variable,value", [("NVST_TOKEN_PARAM", "max_completion_tokens"), ("NO_PROXY", "different")])
 def test_wire_or_transport_config_drift_is_rejected(checkout, service, monkeypatch, variable, value):
     monkeypatch.setenv("NVST_TOKEN_PARAM", "max_tokens")
-    plan = create_plan(model="kimi-k3", service=service, root=checkout)
+    plan = create_plan(model="kimi-k31-pro", service=service, root=checkout)
     monkeypatch.setenv(variable, value)
     with pytest.raises(ConfigError) as exc:
         verify_plan(plan, service, root=checkout)
@@ -136,7 +136,7 @@ def test_wire_or_transport_config_drift_is_rejected(checkout, service, monkeypat
 
 
 def test_plan_relocation_between_identical_checkouts_is_supported(checkout, service, tmp_path):
-    plan = create_plan(model="kimi-k3", service=service, root=checkout)
+    plan = create_plan(model="kimi-k31-pro", service=service, root=checkout)
     clone = tmp_path.parent / (tmp_path.name + "-relocated")
     shutil.copytree(checkout, clone)
     assert len(verify_plan(plan, service, root=clone)) == 13
@@ -145,11 +145,11 @@ def test_plan_relocation_between_identical_checkouts_is_supported(checkout, serv
 def test_freeze_rejects_case_object_stale_before_file_hash_snapshot(checkout, service):
     from novita_self_test.execution_plan import _freeze
     from novita_self_test.case_catalog import load_cases
-    selected = [case for case in load_cases(checkout) if case["id"] == "tool_call.choice.required"]
+    selected = [case for case in load_cases(checkout) if case["id"] == "共享-constrain-01"]
     path = checkout / selected[0]["file"]
     path.write_text(path.read_text().replace("北京今天天气怎么样？", "上海今天天气怎么样？"))
     with pytest.raises(ConfigError) as exc:
-        _freeze(selected, model="kimi-k3", repeat=1, service=service, max_requests=2, timeout=120, root=checkout)
+        _freeze(selected, model="kimi-k31-pro", repeat=1, service=service, max_requests=2, timeout=120, root=checkout)
     assert exc.value.code == "plan_drift"
 
 
@@ -160,3 +160,34 @@ def test_loaded_plan_does_not_allow_non_json_constants_or_unknown_fields(tmp_pat
         with pytest.raises(ConfigError) as exc:
             load_plan(path)
         assert exc.value.code == "plan_invalid"
+
+
+def _access(think_mode):
+    from novita_self_test.config import ServiceAccess
+    return ServiceAccess.from_dict({"model_family": "kimi-k31-pro", "base_url": "http://127.0.0.1:1/v1",
+                                    "served_model": "m", "api_key_env": "NO_KEY", "headers": {},
+                                    "think_mode": think_mode})
+
+
+def test_a_dialect_that_cannot_carry_keep_is_refused_before_any_request():
+    """`opensource` sends reasoning_effort and never thinking.keep.
+
+    Letting the preserve-thinking case run in that dialect would report a pass
+    for a request that never carried the field under test.
+    """
+    with pytest.raises(ConfigError) as exc:
+        create_plan(model="kimi-k31-pro", selectors=["共享-normalize-02"], service=_access("opensource"))
+    assert exc.value.code == "thinking_dialect_mismatch"
+    assert exc.value.expected == {"think_mode": "kimi"}
+    assert exc.value.actual["affected_cases"] == ["共享-normalize-02"]
+
+
+def test_the_dialect_guard_does_not_block_unrelated_cases():
+    # A case that does not author thinking_keep is unaffected by the dialect.
+    plan = create_plan(model="kimi-k31-pro", selectors=["共享-sample-02"], service=_access("opensource"))
+    assert plan["request_budget"] == 1
+
+
+def test_the_supported_dialect_plans_the_keep_case():
+    plan = create_plan(model="kimi-k31-pro", selectors=["共享-normalize-02"], service=_access("kimi"))
+    assert plan["request_budget"] == 1

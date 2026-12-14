@@ -1,6 +1,7 @@
 # Case taxonomy and authoring
 
-Each case lives once under `capabilities/<capability>/cases.jsonl`. Source, model,
+Each case lives once under `eval/<stage>/cases.jsonl`, where the stage is one of
+the ten pipeline steps. Source, model,
 regression and transport are metadata, not duplicate trees. Use
 `kimi-harness plan --select all --format summary` for the current inventory.
 
@@ -59,7 +60,7 @@ separate. Their evidence is not interchangeable. Use the
    replace its source/adaptation and assertions, then append **one compact JSON
    object per line** under the matching capability directory. The template is not
    collected or executed from `examples/`.
-3. Run `kimi-harness lint --file capabilities/<capability>/cases.jsonl --id <id>`.
+3. Run `kimi-harness lint --file eval/<stage>/cases.jsonl --id <id>`.
    Multiple files/ids are supported. Diagnostics carry `[file, line, ...JSON path]`.
    Malformed JSON in any scanned file still fails closed because its id is unknown.
 4. Run full `kimi-harness lint` before sharing, then the relevant offline negative
