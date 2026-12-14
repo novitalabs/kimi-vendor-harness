@@ -107,13 +107,18 @@ def create_plan(*, model: str, selectors: list[str] | None = None,
     selectors, expanded = req.resolve_item_selectors(selectors, documents, cases)
     if expanded:
         selectors = [*selectors, *sorted(set(expanded))]
-    filters, filter_expanded = req.resolve_item_selectors(filters, documents, cases)
+    # Each item filter matches any of its witnesses. Separate filters still intersect.
+    case_filters, witness_filters = [], []
+    for selector in filters or []:
+        if selector.startswith("item:"):
+            _, witnesses = req.resolve_item_selectors([selector], documents, cases)
+            witness_filters.append(set(witnesses))
+        else:
+            case_filters.append(selector)
     excludes, exclude_expanded = req.resolve_item_selectors(excludes, documents, cases)
-    if filter_expanded:
-        filters = [*filters, *sorted(set(filter_expanded))]
     if exclude_expanded:
         excludes = [*excludes, *sorted(set(exclude_expanded))]
-    selected = select_cases(cases, selectors, filters=filters, excludes=excludes)
+    selected = select_cases(cases, selectors, filters=case_filters, excludes=excludes, witness_filters=witness_filters)
     return _freeze(selected, model=model, repeat=repeat, service=service,
                    max_requests=max_requests, timeout=timeout, root=root, retest=retest)[0]
 

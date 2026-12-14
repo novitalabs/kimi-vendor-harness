@@ -249,14 +249,15 @@ def resolve_item_selectors(selectors: list[str] | None, documents: list[dict[str
                               expected={"suggestions": difflib.get_close_matches(wanted, values, n=5, cutoff=.5),
                                         "item_values": values}, path=["select"])
         unreachable = []
+        witnesses_for_selector = []
         for item_id in matched:
             item = index[item_id]
             witnesses = item.get("witnesses") or []
             if not witnesses:
                 unreachable.append((item_id, item["coverage"], item["entry"], item.get("method")))
                 continue
-            expanded.extend(case_id for case_id in witnesses if case_id in known_cases)
-        if unreachable and not expanded:
+            witnesses_for_selector.extend(case_id for case_id in witnesses if case_id in known_cases)
+        if unreachable and not witnesses_for_selector:
             # A plan that silently selects zero cases for an accuracy row hides
             # the gap; refuse instead.
             raise ConfigError("item_not_witnessed",
@@ -265,6 +266,7 @@ def resolve_item_selectors(selectors: list[str] | None, documents: list[dict[str
                               expected={"items": [{"id": entry[0], "coverage": entry[1], "entry": entry[2],
                                                    "method": entry[3]} for entry in unreachable]},
                               path=["select"])
+        expanded.extend(witnesses_for_selector)
     return remaining, expanded
 
 

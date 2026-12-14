@@ -257,7 +257,8 @@ def selector_values(cases: list[dict]) -> list[str]:
 
 
 def select_cases(cases: list[dict[str, Any]], selectors: list[str] | None, *,
-                 filters: list[str] | None = None, excludes: list[str] | None = None) -> list[dict[str, Any]]:
+                 filters: list[str] | None = None, excludes: list[str] | None = None,
+                 witness_filters: list[set[str]] | None = None) -> list[dict[str, Any]]:
     values = selector_values(cases)
     for selector in [*(selectors or ["smoke"]), *(filters or []), *(excludes or [])]:
         if not any(matches(case, selector) for case in cases):
@@ -268,6 +269,7 @@ def select_cases(cases: list[dict[str, Any]], selectors: list[str] | None, *,
     # Preserve user-selected order while refinements only narrow the union.
     selected.sort(key=lambda case: next(i for i, selector in enumerate(selectors or ["smoke"]) if matches(case, selector)))
     selected = [case for case in selected if all(matches(case, selector) for selector in filters or [])
+                and all(case["id"] in group for group in witness_filters or [])
                 and not any(matches(case, selector) for selector in excludes or [])]
     if not selected:
         raise ConfigError("selection_empty", "selection/refinement matched no cases; no plan generated")

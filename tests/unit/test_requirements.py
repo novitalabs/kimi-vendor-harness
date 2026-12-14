@@ -120,6 +120,22 @@ def test_plan_carries_the_registry_and_freezes_it(documents):
     assert plan["plan_sha256"]
 
 
+@pytest.mark.parametrize("filters,expected", [
+    (["item:工程验收26"], {"共享-assemble-03", "共享-assemble-05"}),
+    (["item:工程验收26", "item:工程验收27"], {"共享-assemble-05"}),
+    (["item:工程验收2[46]", "stage:assemble"], {"共享-assemble-03", "共享-assemble-04", "共享-assemble-05"}),
+])
+def test_item_filters_accept_any_witness_per_filter_and_intersect_filters(filters, expected):
+    plan = create_plan(model="kimi-k31-pro", selectors=["all"], filters=filters, root=ROOT)
+    assert {case["id"] for case in plan["cases"]} == expected
+
+
+def test_an_unwitnessed_item_cannot_hide_behind_an_earlier_selector(documents):
+    with pytest.raises(ConfigError) as exc:
+        resolve_item_selectors(["item:工程验收24", "item:工程验收5"], documents, load_cases(ROOT))
+    assert exc.value.code == "item_not_witnessed"
+
+
 def test_every_case_answers_to_a_requirement_row(documents):
     """The atlas is complete: no case is orphaned from an official requirement."""
     cases = load_cases(ROOT)
