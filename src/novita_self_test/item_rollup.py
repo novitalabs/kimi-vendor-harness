@@ -39,9 +39,8 @@ def _witness_rows(item: dict, results_by_case: dict[str, list[dict]], selected: 
 def _suite_verdict(item: dict, suite_results: dict[str, dict]) -> dict[str, Any] | None:
     """A precision row's verdict, taken from the vendor suite that owns it.
 
-    Only a suite that actually ran may replace `external`. A suite whose counts
-    are not comparable to the sheet is `partial`, not `passed` and not `failed`:
-    it ran, but the sheet's own tally is not what came back.
+    Relay a pass only on positive evidence from the official invocation.
+    Preserve suite failures even when the checkout also has a different total.
     """
     method = item.get("method") or ""
     if not method.startswith("KVV:"):
@@ -55,17 +54,27 @@ def _suite_verdict(item: dict, suite_results: dict[str, dict]) -> dict[str, Any]
                "official": report.get("official"), "revision": report.get("revision"),
                "comparable": report.get("comparable"), "match": report.get("match"),
                "mode": report.get("mode")}
-    if not report.get("executed"):
+    if not report.get("executed") or "official_suite_lfs_unfetched" in codes:
         return {"suite": summary, "verdict": "not_run", "reason": "the suite was resolved but not executed"}
+    if not report.get("counts"):
+        return {"suite": summary, "verdict": "blocked", "reason": "the suite returned no usable tally"}
+    if report.get("mode") == "endpoint_only":
+        return {"suite": summary, "verdict": "partial", "reason": "endpoint-only diagnostics omit the official run"}
     if "official_suite_failed" in codes:
         return {"suite": summary, "verdict": "failed",
                 "reason": f"the official suite reported failures: {report.get('counts')}"}
+    if "official_suite_count_mismatch" in codes:
+        return {"suite": summary, "verdict": "failed", "reason": "the suite reported a different pass/skip tally"}
     if "official_suite_not_comparable" in codes:
         return {"suite": summary, "verdict": "partial",
                 "reason": "the suite ran, but this checkout does not collect the sheet's test count, "
                           "so its tally is not comparable to the official result"}
-    return {"suite": summary, "verdict": "passed",
-            "reason": f"the official suite reproduced the sheet's counts at {report.get('revision')}"}
+    if (report.get("mode") == "official" and report.get("status") == "passed"
+            and report.get("exit_code") == 0 and not report.get("problems")
+            and report.get("comparable") is True and report.get("match") is True):
+        return {"suite": summary, "verdict": "passed",
+                "reason": f"the official suite reproduced the sheet's counts at {report.get('revision')}"}
+    return {"suite": summary, "verdict": "blocked", "reason": "the report lacks a confirmed official result"}
 
 
 def item_verdict(item: dict, results_by_case: dict[str, list[dict]], selected: set[str],

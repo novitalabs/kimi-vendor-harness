@@ -347,8 +347,60 @@ def test_a_suite_backed_row_relays_the_suite_failure():
 def test_a_comparable_pass_is_reported_as_passed():
     from novita_self_test.item_rollup import item_verdict
 
-    report = _report(status="passed", problems=[], comparable=True, match=True)
+    report = _report(status="passed", problems=[], comparable=True, match=True,
+                     counts={"passed": 75}, collected=75, exit_code=0)
     assert item_verdict(_item(), {}, set(), {"prompt-tokens": report})["verdict"] == "passed"
+
+
+@pytest.mark.parametrize("change", [
+    {"status": "failed"}, {"exit_code": 1}, {"comparable": False}, {"match": None},
+    {"problems": [{"code": "unknown_problem"}]},
+])
+def test_an_inconsistent_suite_result_cannot_certify_a_row(change):
+    from novita_self_test.item_rollup import item_verdict
+
+    report = _report(status="passed", problems=[], comparable=True, match=True,
+                     counts={"passed": 75}, collected=75, exit_code=0)
+    report.update(change)
+    assert item_verdict(_item(), {}, set(), {"prompt-tokens": report})["verdict"] == "blocked"
+
+
+@pytest.mark.parametrize("outcome,verdict", [
+    ("timeout", "blocked"),
+    ("unparsable", "blocked"),
+    ("lfs", "not_run"),
+    ("count_mismatch", "failed"),
+    ("endpoint_only", "partial"),
+    ("official", "passed"),
+])
+def test_saved_suite_relay_requires_a_successful_official_run(tmp_path, monkeypatch, outcome, verdict):
+    from novita_self_test.item_rollup import item_verdict
+    from novita_self_test.suite import load_suite_report
+
+    root = checkout(tmp_path, "tests/params")
+    if outcome == "lfs":
+        (root / "testdata").mkdir()
+        (root / "testdata/cases").write_text("version https://git-lfs.github.com/spec/v1\n")
+
+    def fake_pytest(command, **kwargs):
+        if outcome == "timeout":
+            raise subprocess.TimeoutExpired(command, 1)
+        summary = {"unparsable": b"no tests ran", "count_mismatch": b"18 passed, 1 skipped"}.get(
+            outcome, b"19 passed")
+        return subprocess.CompletedProcess(command, 0, summary + b" in 0.1s\n", b"")
+
+    monkeypatch.setattr("novita_self_test.suite.checkout_revision", lambda root: "2839935")
+    monkeypatch.setattr("novita_self_test.suite.collect_breakdown", lambda *a, **k: None)
+    monkeypatch.setattr("novita_self_test.suite.subprocess.run", fake_pytest)
+    report = run_suite("params", checkout=root, service=service(), execute=True,
+                       endpoint_only=outcome == "endpoint_only")
+    path = tmp_path / "suite.json"
+    path.write_text(json.dumps(report))
+    row = item_verdict(_item(method="KVV:params"), {}, set(), {"params": load_suite_report(path)})
+    assert row["verdict"] == verdict
+    assert row["suite"]["status"] == report["status"]
+    if outcome == "lfs":
+        assert report["executed"] is False
 
 
 def test_a_run_without_comparable_counts_is_partial_not_passed():

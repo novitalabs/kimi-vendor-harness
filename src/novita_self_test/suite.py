@@ -287,7 +287,7 @@ def run_suite(name: str, *, checkout: Path, service: ServiceAccess, execute: boo
     if stragglers:
         # A low count from an unfetched checkout measures the checkout, not the
         # deployment. Refuse rather than run and report a misleading number.
-        report.update(status="failed",
+        report.update(status="failed", executed=False,
                       problems=[issue("official_suite_lfs_unfetched",
                                       "checkout holds Git LFS pointers; run `git lfs pull` in it",
                                       expected="case files with content", actual=stragglers[:20],
