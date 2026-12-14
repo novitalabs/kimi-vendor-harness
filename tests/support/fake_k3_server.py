@@ -175,7 +175,9 @@ class Handler(BaseHTTPRequestHandler):
         used = prompt_tokens(req, self.faults) + (1 if stream and "usage_stream_off" in self.faults else 0)
         cap = req.get("max_completion_tokens", req.get("max_tokens", 5))
         completion = min(5, cap)
-        usage = {"prompt_tokens": used, "completion_tokens": completion, "total_tokens": used + completion}
+        usage = {"prompt_tokens": used, "completion_tokens": completion, "total_tokens": used + completion,
+                 "prompt_tokens_details": {"cached_tokens": 0},
+                 "completion_tokens_details": {"reasoning_tokens": int(bool(out["reasoning"]))}}
         finish = "length" if cap < 5 else "tool_calls" if out["calls"] else "stop"
         if not stream:
             message: dict[str, Any] = {"role": "assistant", "content": out["content"]}

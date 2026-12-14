@@ -52,7 +52,9 @@ def materialize_step(step: dict, case: dict, service: ServiceAccess, mode: str, 
     if not step.get("omit_token_parameter"):
         # Omission is a contract probe for the server-side 131072 default. The
         # declared cap still feeds the plan budget.
-        request[token_parameter()] = case["max_output_tokens"]
+        # A published fixture may pin the literal wire field even when the
+        # environment selects the other alias as the default for this plan.
+        request[step.get("token_parameter") or token_parameter()] = case["max_output_tokens"]
     if "thinking" in step:
         enabled, effort = step["thinking"], step.get("effort")
         if service.think_mode == "opensource":

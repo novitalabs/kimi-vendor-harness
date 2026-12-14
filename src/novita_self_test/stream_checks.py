@@ -343,28 +343,38 @@ def _usage(chunks, choices, request, checks, done, add):
             _usage_details(usage, [*path, "usage"], add)
 
 
-def _thinking_boundary(choices, channel_checks, add):
-    """The empty reasoning_content frame paces clients that switch UI on it."""
-    saw_reasoning = closed = False
+def _thinking_frames(choices, checks, complete, add):
+    """P0.12 permits an empty string. P1.7 also checks boundary position."""
+    boundary = checks.get("thinking_boundary")
+    saw_string = saw_text = closed = early_output = False
     for choice, path in choices:
         if choice.get("finish_reason") is not None:
             continue
         delta = choice["delta"]
         reasoning = delta.get("reasoning_content")
-        if reasoning:
-            if closed:
-                add("stream_reasoning_after_boundary", "reasoning_content continued after the boundary frame",
-                    path=[*path, "delta", "reasoning_content"])
-            saw_reasoning = True
+        if "reasoning_content" in delta and ("content" in delta or "tool_calls" in delta):
+            add("stream_channel_keys_overlap", "reasoning must have its own frame", path=[*path, "delta"])
+        if isinstance(reasoning, str):
+            saw_string = True
+        if not boundary:
             continue
-        if reasoning == "" and saw_reasoning and not closed:
+        if closed and "reasoning_content" in delta:
+            add("stream_reasoning_after_boundary", "reasoning key after the boundary frame",
+                path=[*path, "delta", "reasoning_content"])
+        elif reasoning == "":
+            if not saw_text:
+                add("stream_thinking_boundary_missing", "boundary arrived before any nonempty reasoning",
+                    path=[*path, "delta"])
             closed = True
-            continue
-        if saw_reasoning and not closed and (delta.get("content") or delta.get("tool_calls")):
+        elif isinstance(reasoning, str):
+            saw_text = True
+        if not closed and not early_output and (delta.get("content") or delta.get("tool_calls")):
             add("stream_thinking_boundary_missing", "content or tool calls started before the empty reasoning_content boundary frame",
                 path=[*path, "delta"])
-            closed = True  # Report the first violation only.
-    if saw_reasoning and not closed:
+            early_output = True
+    if complete and checks.get("reasoning_delta") and not saw_string:
+        add("reasoning_presence_mismatch", "expected at least one string reasoning_content delta")
+    if complete and boundary and not closed and not early_output:
         add("stream_thinking_boundary_missing", "thinking output ended without an empty reasoning_content boundary frame")
 
 
@@ -425,8 +435,8 @@ def check_stream(chunks, calls, request, checks, *, complete, done, tool_choice_
                     actual=present, path=[*path, "delta"])
     if channels := checks.get("internal_content"):
         _internal_content(choices, request, channels, complete and done, add)
-    if checks.get("thinking_boundary"):
-        _thinking_boundary(choices, checks, add)
+    if checks.get("reasoning_delta") or checks.get("thinking_boundary"):
+        _thinking_frames(choices, checks, complete and done, add)
     if checks.get("stop_sequence"):
         _stop_sequence(choices, request, add)
     if checks.get("no_error_frame") or checks.get("id_format"):

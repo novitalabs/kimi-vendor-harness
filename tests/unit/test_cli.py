@@ -38,7 +38,7 @@ def test_plan_defaults_to_smoke_all_is_explicit_and_profile_is_validated(capsys)
     assert smoke["request_budget"] == 13
     assert main(["plan", "--select", "all"]) == 0
     cases = json.loads(capsys.readouterr().out)["cases"]
-    assert len(cases) == 132
+    assert len(cases) == 144
     assert any("smoke" not in case["tags"] for case in cases)
     assert all(case["scope"] == "endpoint" for case in cases)
     assert main(["plan", "--model", "missing-profile"]) == 2
@@ -82,8 +82,9 @@ def test_stream_priority_tags_refine_existing_selectors(capsys):
     assert main(["plan", "--select", "streaming", "--select", "tag:stream-p2", "--filter", "tag:stream",
                  "--exclude", "tag:stream-p1", "--format", "catalog"]) == 0
     catalog = json.loads(capsys.readouterr().out)
-    assert catalog["endpoint_requests"] == 0 and catalog["request_budget"] == 8
+    assert catalog["endpoint_requests"] == 0 and catalog["request_budget"] == 9
     assert {case["id"] for case in catalog["cases"]} == {
+        "工程验收25-01",
         "共享-assemble-05", "共享-assemble-04", "共享-render-02",
         "共享-usage-03", "共享-assemble-02",
     }

@@ -103,8 +103,8 @@ def item_delta(baseline: dict, candidate: dict) -> list[dict]:
         if left == right:
             continue
         rows.append({"id": item_id, "before": left, "after": right,
-                     "transition": "fixed" if (left == "failed" and right in {"passed", "observed"})
-                     else "regressed" if (left in {"passed", "observed"} and right == "failed")
+                     "transition": "fixed" if left == "failed" and right == "passed"
+                     else "regressed" if left in {"passed", "observed"} and right == "failed"
                      else "changed_evidence"})
     return rows
 

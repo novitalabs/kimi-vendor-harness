@@ -93,7 +93,10 @@ sources:
     kind: official_vendor_contract
     title: K3.1 流量外采要求 / K3.1 Serving Requirements
     source: ppio-cloud.feishu.cn/wiki/YalRw7NyRimCaVkALT0cYCc7nHe
+    revision: "2026-12-10"
     note: >-
+      Thinking controls, the preserve-thinking payload and the Chinese temperature
+      rule rechecked 2026-12-14 (document revision 1, sheet 7ZVUi3 revision 4).
       Contract, pre-launch and stress-test terms for K3.1 vendors. Sets the
       thinking defaults, sampling defaults, max_tokens default, the mandatory
       image and OpenClaw payload sets, and the accuracy/stress obligations.
@@ -103,7 +106,11 @@ sources:
     kind: official_vendor_contract
     title: Streaming Output Spec List for Vendor
     source: ppio-cloud.feishu.cn/wiki/NqUOwRNZeidUKrkCT7McCYnWnPg
+    revision: "2026-12-08"
     note: >-
+      The original link was unavailable on 2026-12-14. Usage checks P0.1,
+      P0.2 and P0.4 and thinking checks P0.12 and P1.7 were cross-checked
+      against revision 3 of the vendor copy of Streaming Output Spec List for Vendor.
       P0/P1/P2 SSE wire contract with a single-file pytest verifier. The
       harness reimplements a selected subset as capability cases; it does not
       import the vendor verifier as a runtime dependency.
@@ -111,7 +118,17 @@ sources:
     kind: official_vendor_contract
     title: New Model Feature Spec List for Vendor
     source: ppio-cloud.feishu.cn/wiki/JLfFw11xLiHsMHkDooTcovJ8nNZ
+    revision: "2026-12-10"
     note: >-
+      Section 4, test_thinking_effort.py and the prompt token self-test
+      (k3_basic_chat, k3_effort_low/high/max, expected through expected + 3)
+      rechecked 2026-12-14 (document revision 1). The four prompt baselines
+      and request bodies match testdata/prompt_token_cases/cases.jsonl in
+      MoonshotAI/Kimi-Vendor-Verifier at 28399351e21dfb5ed94d509c7fb1874b1fea7d20
+      (LFS sha256 16476e10cdb6d9a0526028558e36876f32a031624edc96185282c8e193511cc3).
+      The request table, three-tier test matrix and
+      serving contract agree. An example of model-facing text still mentions
+      medium. It does not define an additional client input tier.
       K3.1 feature contract: system-message dynamic tools, tool choice,
       response format, thinking effort/keep normalization and RGBA alpha
       compositing, with single-file self-test programs.

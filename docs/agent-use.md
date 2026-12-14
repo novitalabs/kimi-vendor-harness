@@ -61,6 +61,8 @@ stderr and example tool calls out of commands.
 
 ```bash
 kimi-harness component list
+kimi-harness component validate --boundary thinking
+kimi-harness component run --boundary thinking --adapter "$THINKING_ADAPTER" --timeout 30
 kimi-harness component validate --boundary usage
 kimi-harness component run --boundary usage --adapter "$USAGE_ADAPTER" --timeout 30
 kimi-harness parser validate
@@ -69,9 +71,16 @@ kimi-harness renderer validate --vectors "$GOLDENS"
 kimi-harness renderer run --vectors "$GOLDENS" --adapter "$RENDERER_ADAPTER" --timeout 30
 ```
 
-- `normalize`, `constrain`, `assemble` and `usage` have bundled JSONL vectors.
+- `normalize`, `thinking`, `constrain`, `assemble` and `usage` have bundled JSONL vectors.
   Use `--vectors` to supply another file. Return one line per input, in order,
   echoing `id` and the requested result fields.
+- For [thinking](../knowledge/reasoning/README.md), use the real target model
+  name and collect the opening channel and normalized controls independently.
+  `kimi-harness plan --select tag:thinking --format summary` previews the
+  endpoint cases. Bind with `think_mode: kimi` for the official contract.
+  Canonical keep and absolute platform token counts require this mode.
+  Confirm the actual request ceiling before execution. Both modes, multi-step
+  comparisons and the 10240-token preserve probe contribute to cost.
 - `parse` uses the dedicated `parser` command and defaults to
   [reference vectors](../eval/parser/k3-conformance.jsonl). Reset state per
   chunk trial. Check reasoning, public content and tool calls separately.
@@ -113,6 +122,10 @@ for discovery. Review `plan_sha256`, `target`, `model`, case IDs, `repeat`,
 (request ceiling, timeout, token field and response cap). Resolve any
 `missing_requirements` before proceeding. Unknown contracts block execution.
 Doctor flags unsupported cases. A run that skips them yields incomplete evidence.
+
+The execution token field is the default. An individual step may omit it
+or pin a specific alias. The official preserve fixture always sends
+`max_tokens=10240`, including when the default is `max_completion_tokens`.
 
 The plan pins harness source, schemas, lockfile, registries, profile,
 provenance, selected case files, fixture bytes, request templates, oracles,
@@ -167,7 +180,13 @@ Use `items[].verdict` for each row. Read its `reason`, `witnesses`,
 An inconclusive or blocked witness can leave it `blocked`. A successful
 subset or partial coverage yields `partial`. A gap or an unselected wire
 row stays `not_run`. A fully wired row needs every witness to pass.
-Observation evidence remains `observed`. External rows start at `external`.
+An observation-only witness leaves a fully exercised wired row `observed`
+and the mandatory item gate incomplete. It cannot establish a fix.
+External rows start at `external`.
+
+A negative sampling test needs a matching status, error envelope and field.
+`rejection_cause_unconfirmed` alone is inconclusive. Check the client error
+and the corresponding gateway trace before assigning a rejection to an engine.
 
 `gate_summary` covers selected required gates. Its `items` section tracks
 mandatory wire rows with witnesses and lists external results separately.

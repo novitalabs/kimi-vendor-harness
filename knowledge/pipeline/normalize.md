@@ -19,10 +19,11 @@ one-shot option message appended after the input messages (`required` and `none`
 insert text; `auto` inserts nothing). That is why setting `tool_choice` should
 not invalidate a prefix cache: the inserted message is at the tail.
 
-`response_format` and `thinking.effort` are rendered the same way, and their
-insertion points differ — effort goes before the input messages and after tool
-declarations, the others go after. Getting these positions wrong produces a
-prompt that is individually plausible and collectively wrong.
+`thinking.effort` precedes the input messages after global tool declarations.
+Changing the effort can change the shared prefix. `response_format` and
+`tool_choice` are tail options. Check message ordering with the `normalize`
+component. Use the [thinking component](../reasoning/README.md) for the actual
+tier, opening channel and presence or absence of the normalized keep key.
 
 ### Invariants
 
@@ -30,8 +31,8 @@ prompt that is individually plausible and collectively wrong.
 - `N2` global and dynamic declarations merge without renaming or reordering.
 - `N3` a tool-role message must bind to a call by id; an unbound one is rejected.
 - `N4` duplicate tool names across messages are ambiguous and rejected.
-- `N5` `tool_choice` / `response_format` / `thinking.effort` insert at their
-  documented positions and do not disturb prefix-cache identity.
+- `N5` insert each option at its documented position. Only tokens before
+  a changed option can be assumed to have the same prefix.
 
 ### Wire symptoms
 
@@ -40,7 +41,7 @@ prompt that is individually plausible and collectively wrong.
 | a declared dynamic tool is never callable | tool never appears in `tool_names` |
 | the model calls a name that was declared | `tool_name_undeclared` on the inverse |
 | an unbound tool result is accepted | request succeeds instead of 400 |
-| effort or format changes the prompt cache prefix | prompt-token drift across otherwise equal requests |
+| an option differs from the expected position or value | `component_value_mismatch` |
 
 ### Codes emitted at this stage
 

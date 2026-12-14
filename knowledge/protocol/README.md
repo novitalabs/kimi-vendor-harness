@@ -13,23 +13,28 @@ KVV's fixed temperature/top_p/penalty rules are **Kimi-platform policy**, not a
 universal OpenAI or bare-engine contract. `eval/validate` and `eval/sample`
 encode the current posture:
 
-- `工程验收1-01` sends a non-default
-  temperature with thinking enabled and requires HTTP 400;
-  `工程验收11-01` sends 0.6 with thinking
-  disabled and requires success.
-- `共享-validate-01` omits every sampling field,
-  which is the only way the fixed defaults can be exercised through this API.
+- `工程验收1-01` sends 0.6 with thinking enabled and requires HTTP 400
+  identifying `temperature`, following the Chinese text in serving sheet
+  7ZVUi3. Its English translation only mentions out-of-range values.
+  `工程验收11-01` sends 0.6 with thinking disabled and requires success.
+- `共享-validate-01` omits both the thinking object and sampling controls.
+  It checks for reasoning and public output. Establish the effective numeric
+  defaults from the sampler's received configuration.
 - `共享-validate-02` sends `n=2` and accepts either legal
   outcome: a 400 at request validation, or a well-formed response carrying two
   complete candidates. Official P0.16 lets the vendor choose, so pinning only
   the 400 branch would fail a conforming implementation.
-- `共享-sample-01` pins the retired `medium` tier to
-  400; only low/high/max are claimable, and the profile effort map is the
-  authority for which tiers a case may select.
+- `共享-sample-01` pins `thinking.effort=medium` to a field-specific 400
+  as a harness negative control. The official table lists low/high/max.
+  A compatibility implementation can accept top-level `reasoning_effort=medium`
+  without accepting that value on the official field.
 
-These are policy probes against one deployment, not proof that a bare engine
-rejects the same values. A 429/timeout/500 is not evidence that an invalid
-parameter was correctly rejected (the old boolean helper conflated these).
+For negative controls, check `error.param` first. If it is absent, look for
+the exact parameter path in `error.message`. A valid but unrelated 400
+leaves the cause unconfirmed. A gateway can reject before dispatch. Correlate
+the client request id with its actual upstream attempt before attributing a
+failure to a particular engine. Auth, rate limits, timeouts and server errors
+cannot satisfy a negative control.
 
 `工程验收2-01` sends no output cap at all and keeps
 `max_output_tokens` in the plan budget only, so the 131072 default is exercised

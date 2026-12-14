@@ -60,6 +60,31 @@ def check(step, frames, *, done=True):
     return status, {problem["code"] for problem in problems}
 
 
+@pytest.mark.parametrize("value,expected", [("", "passed"), ("text", "passed"), (None, "failed"), (7, "failed")])
+def test_thinking_p0_requires_a_nonnull_string_even_when_empty(steps, value, expected):
+    first, content, finish = text_frames()
+    events = [first, frame({"reasoning_content": value}), content, finish]
+    assert check(steps["工程验收25-01"][0], events)[0] == expected
+
+
+def test_thinking_p0_and_p1_use_separate_evidence(steps):
+    p0 = steps["工程验收25-01"][0]
+    p1 = steps["工程验收38-01"][0]
+    first, content, finish = text_frames()
+    reason = frame({"reasoning_content": "text"})
+    close = frame({"reasoning_content": ""})
+    assert check(p0, [first, content, finish])[0] == "failed"
+    assert check(p0, [first, close, content, finish])[0] == "passed"
+    assert check(p1, [first, close, content, finish])[0] == "failed"
+    assert check(p1, [first, reason, close, content, finish]) == ("passed", set())
+    for middle in ([close, reason, close], [reason, close, close], [content, reason, close],
+                   [reason, close, frame({"reasoning_content": None})], [reason, content, close]):
+        assert check(p1, [first, *middle, content, finish])[0] == "failed"
+    assert "stream_channel_keys_overlap" in check(p0, [
+        first, frame({"reasoning_content": "", "content": None}), content, finish])[1]
+    assert check(p1, [first, reason, frame({}, "length")])[0] == "inconclusive"
+
+
 @pytest.mark.parametrize(("delta", "code"), [
     ({}, "stream_first_content"), ({"content": "early"}, "stream_first_content"),
     ({"content": "", "tool_calls": None}, "stream_first_tool_calls"),

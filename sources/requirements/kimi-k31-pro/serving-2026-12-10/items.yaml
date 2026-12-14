@@ -5,7 +5,10 @@ document:
   revision: '2026-12-10'
   title: K3.1 Serving Requirements — 一、工程验收 / Interface Results 与上线前条件
   locator_scheme: 工程验收表行号 ENG-1..10（sheet 7ZVUi3，取「要求 / Requirements」列原文）；上线前条件 PRE-*；精度 sheet cPoUBI 的 11 行拆为 ACC-1.1..1.11；版本取本仓库最后核对官方文档的日期
-  note: 工程验收表是飞书电子表格（sheet 7ZVUi3），共 10 个数据行，含「要求 / Requirements」与「用途」两列；purpose 字段记录「用途」列原文，用于说明该行的判定场景。requirement 为中英并列时的中文原文，英文措辞与之冲突的地方记在 notes。
+  note: >-
+    工程验收表是飞书电子表格（sheet 7ZVUi3），共 10 个数据行，含「要求 / Requirements」与「用途」两列。
+    purpose 字段记录「用途」列原文，用于说明该行的判定场景。requirement 为中英并列时的中文原文，英文措辞与之冲突的地方记在 notes。
+    2026-12-14 复核 thinking 默认值、温度和历史保留要求（文档 revision 1，电子表格 revision 4）。
 items:
 - id: 工程验收0
   source: 工程验收表 行 1（行号以数据行起算）
@@ -17,8 +20,7 @@ items:
   coverage: wired
   stage: normalize
   witnesses:
-  - 共享-normalize-02
-  - 共享-sample-03
+  - 共享-sample-04
 - id: 工程验收1
   source: 工程验收表 行 2
   requirement: 参数默认值和官方保持一致；默认开启 thinking，temperature：默认 1.0，修改为其他值应返回 HTTP 400。
@@ -26,12 +28,12 @@ items:
   group: feature
   mandatory: true
   entry: wire
-  coverage: wired
+  coverage: partial
   stage: validate
   witnesses:
   - 工程验收1-01
   - 共享-validate-01
-  notes: 中文原文写「修改为其他值应返回 HTTP 400」，同格英文写 An error must be returned if the value is out of range。两处口径不一致：本仓库按中文原文判定，thinking 模式下 temperature=0.6 必须被拒绝。若官方确认为「仅越界才拒绝」，此处需同步放宽。
+  notes: 中文要求修改为其他值应返回 HTTP 400，英文只提越界。按中文要求，开启思考且 temperature=0.6 时必须返回指向 temperature 的 HTTP 400。省略温度时能观察是否开启思考，实际采样温度是否为 1.0 还需检查采样配置。
 - id: 工程验收2
   source: 工程验收表 行 3
   requirement: max_tokens 默认值为 131072，允许用户修改。
@@ -54,8 +56,8 @@ items:
   coverage: wired
   stage: render
   witnesses:
-  - 共享-render-01
-  notes: 官方注明可用 prompt tokens case 验证；共享-render-01 逐字复刻该请求，官方给定 prompt_tokens 应为 160，多一个供应商 system prompt 就会超出。prompt_rendering.literal_markers 不作为本行见证：它只观测 token 用量，无法证伪 system prompt 的存在。
+  - 工程验收3-01
+  notes: 按官方 prompt tokens 自测程序，单条用户消息 k3_basic_chat 允许 91 至 94 个输入 token。与工程验收12的历史保留请求分开检查。计数偏差本身不能确定是哪个环节改变了提示词。
 - id: 工程验收4
   source: 工程验收表 行 5
   requirement: '供应商应能够跑通 image 输入测试用例，覆盖多个维度：不同的 image_url 格式（字符串 vs {"url": ...}）、不同的 finish_reason（stop vs tool_call）、不同的 image_url 位置（role=user 与 role=tool）、支持最多 1000 张图片；测试用例有效期截止至 2027-03-18。'
@@ -149,40 +151,51 @@ items:
   group: feature
   mandatory: true
   entry: wire
-  coverage: wired
+  coverage: partial
   stage: tool
   witnesses:
   - 共享-normalize-03
   - 共享-constrain-01
   - 共享-structured-01
   - 共享-normalize-02
+  - 共享-sample-09
+  - 共享-render-01
   - 工程验收9-01
   - 工程验收9-02
   - 工程验收9-06
   - 工程验收9-05
   - 工程验收9-03
   - 工程验收9-04
-  notes: 该行的逐条展开见 features-2026-12-10/items.yaml；此处只记录行级见证。
+  notes: 该行只记录代表性用例。第 4 节脚本包含关闭时忽略 keep 和开启时回忆历史的检查。思考强度优先级与 keep 归一化仍需组件证据，逐项覆盖见 features-2026-12-10/items.yaml。
 - id: 工程验收10
   source: K3.1 上线前供应商需满足的条件 — thinking mode
   requirement: 需要同时支持 thinking mode 和非 thinking mode，通过 thinking.type = enabled/disabled 控制，默认是 enabled。官方不推荐使用 disabled，仅作为兼容性需求。thinking mode 下 thinking effort 支持 low、high、max 三档，默认 max。
   group: feature
   mandatory: true
   entry: wire
-  coverage: wired
+  coverage: partial
   stage: sample
+  notes: 端点验证默认启用、显式关闭及三个档位的通道行为。默认强度是否为 max 需另查渲染结果。
   witnesses:
+  - 共享-validate-01
   - 共享-sample-02
   - 共享-sample-03
   - 共享-sample-01
+  - 共享-sample-04
+  - 共享-sample-05
+  - 共享-sample-06
+  - 共享-sample-07
+  - 共享-sample-08
+  - 共享-sample-10
 - id: 工程验收11
   source: K3.1 上线前供应商需满足的条件 — 参数默认值表
   requirement: 参数默认值必须与官方一致：thinking mode 下 temperature 1.0 / top_p 0.95 / presence_penalty 0 / frequency_penalty 0 / n 1；disabled 下 temperature 0.6。
   group: feature
   mandatory: true
   entry: wire
-  coverage: wired
+  coverage: partial
   stage: validate
+  notes: 验证省略采样参数、显式关闭时的 0.6 和 n 的行为。仅凭请求成功无法确认所有生效的采样默认值。
   witnesses:
   - 共享-validate-01
   - 工程验收11-01
@@ -197,9 +210,8 @@ items:
   stage: render
   witnesses:
   - 共享-render-01
-  - 共享-normalize-02
   official_result: prompt_tokens = 160；回复须原样给出 473 / 921 / 235 / 215 / 222 五个数字
-  notes: 共享-render-01 断言 prompt_tokens == 160；五个数字的复述目前无法稳定判定（模型可能拒绝逐字披露思考），因此该用例只断言 token 数与公开通道非空，数字复述作为人工核对项。
+  notes: 请求不传 effort。完整回复必须同时满足 prompt_tokens 为 160 和公开 content 中的五个数字序列严格一致。截断不算通过。
 - id: 工程验收13
   source: K3.1 上线前供应商需满足的条件 — Tool call (openclaw) 测试用例
   requirement: 供应商应该能处理 tool call 的测试用例。Openclaw 是 tool call 的一种特例，且比例较高。以下请求应该返回 finish_reason = "tool_calls"。

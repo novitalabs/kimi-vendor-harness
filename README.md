@@ -7,16 +7,17 @@ engineering acceptance rules at the wire level. Accuracy scoring (KVV, OCRBench,
 MMMU Pro, Beam) and stress/SLA runs belong to their own environments and are only
 launched or referenced here, never reimplemented.
 
-The catalog has **132 endpoint cases** and exactly one profile, `kimi-k31-pro`
+The catalog has **144 endpoint cases** and exactly one profile, `kimi-k31-pro`
 (`status: ready`); no other Kimi model is supported. Default `smoke` is **9 cases
-/ 13 HTTP requests**. `--select all` plans **159 requests**. 54 cases are `opt_in`
+/ 13 HTTP requests**. `--select all` plans **181 requests**. 54 cases are `opt_in`
 and additionally need `--allow-opt-in`.
 
-The K3.1 contract surfaces this harness pins are the fixed thinking-mode sampling
-policy (`temperature` overrides are 400, `n>1` is 400, omitted caps fall back to
-131072), `thinking.keep` preservation, the retired `medium` effort tier, response
-headers (`X-Msh-ProviderDeployId` and the usage headers), multimodal transport and
-the hardcoded `internal_content` token prefixes.
+The [thinking checks](knowledge/reasoning/README.md) cover the official
+`thinking` object, the `reasoning_effort` fallback, disabled-mode accounting
+and preservation of historical reasoning. Wire responses can show whether
+reasoning was delivered. Check the effective tier and normalized `keep` field
+with an independent component adapter. Other checks cover sampling, response
+headers, multimodal transport and `internal_content` token prefixes.
 
 ## Install
 
@@ -75,12 +76,14 @@ Deterministic boundaries can be checked without a deployment:
 
 ```bash
 kimi-harness component list
+kimi-harness component validate --boundary thinking
+kimi-harness component run --boundary thinking --adapter "$THINKING_ADAPTER"
 kimi-harness component run --boundary constrain --adapter 'python /approved/adapter.py'
 ```
 
-Available: `normalize`, `constrain`, `assemble`, `usage`, plus the pre-existing
-`parser`/`renderer` presets. Stages that need a real checkpoint are excluded on
-purpose.
+The bundled boundaries are `normalize`, `thinking`, `constrain`, `assemble`
+and `usage`. The `parser` and `renderer` commands have separate formats.
+Validation checks vector structure. A component result requires an adapter.
 
 ## Official suites: run theirs, don't rewrite it
 

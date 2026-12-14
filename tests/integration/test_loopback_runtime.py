@@ -20,6 +20,7 @@ from novita_self_test import capability_runtime as runtime
 from novita_self_test.case_catalog import build_plan, load_cases, select_cases
 from novita_self_test.cli import main
 from novita_self_test.config import ConfigError, ServiceAccess
+from novita_self_test.execution_plan import create_plan
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -111,6 +112,58 @@ def catalog_plan(*selectors, repeat=1):
 
 def evidence(report, n=0):
     return json.loads(Path(report["run_dir"], report["results"][n]["evidence"]).read_text())
+
+
+def thinking_handler(*faults):
+    spec = importlib.util.spec_from_file_location("contract_loopback", ROOT / "examples/contract-loopback.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert set(faults) <= module.FAULTS.keys()
+    module.Handler.faults = set(faults)
+    return module.Handler
+
+
+def test_thinking_http_pass_does_not_certify_control_precedence(endpoint):
+    selectors = [f"item:工程验收{i}" for i in (0, 1, 3, 10, 11, 12, 58, 59)]
+    with endpoint(base_handler=thinking_handler()) as (access, requests):
+        access = ServiceAccess.from_dict({**access.public_dict(), "think_mode": "kimi"})
+        plan = create_plan(model=access.model_family, selectors=selectors, service=access, max_requests=40)
+        report = runtime.run_plan(plan, access, max_requests=40)
+    assert report["planned_requests"] == report["actual_requests"] == len(requests)
+    assert report["status"] == "observed"
+    assert report["gate_summary"]["status"] == "passed"
+    assert report["gate_summary"]["items"]["status"] == "incomplete"
+    verdicts = {i["id"]: i["verdict"] for i in report["items"]}
+    assert all(verdicts[f"工程验收{i}"] == "partial" for i in (1, 10, 11, 58, 59))
+    assert verdicts["工程验收12"] == verdicts["工程验收3"] == "passed"
+    assert {r["id"] for r in report["results"] if r["status"] == "observed"} == {"工程验收58-01"}
+
+
+@pytest.mark.parametrize("fault,case_id,code", [
+    ("no_keep", "工程验收59-03", "prompt_delta_mismatch"),
+    ("bad_recall", "共享-render-01", "content_numbers_mismatch"),
+    ("extra_prefix", "工程验收3-01", "prompt_tokens_mismatch"),
+    ("hidden_reasoning", "共享-sample-08", "reasoning_disabled_ineffective"),
+    ("wrong_temperature_status", "工程验收1-01", "http_status_mismatch"),
+])
+def test_thinking_negative_controls(endpoint, fault, case_id, code):
+    with endpoint(base_handler=thinking_handler(fault)) as (access, requests):
+        access = ServiceAccess.from_dict({**access.public_dict(), "think_mode": "kimi"})
+        plan = create_plan(model=access.model_family, service=access, max_requests=12,
+                           selectors=[case_id, "item:工程验收3", "item:工程验收12", "item:工程验收59"])
+        report = runtime.run_plan(plan, access, max_requests=12)
+    assert report["actual_requests"] == len(requests)
+    assert report["status"] == "failed"
+    failures = [row for row in report["results"] if row["status"] == "failed"]
+    expected = {case_id, "共享-render-01"} if fault == "no_keep" else {case_id}
+    assert set(report["gate_summary"]["failures"]) == expected
+    assert code in {p["code"] for r in failures if r["id"] == case_id for p in r["problems"]}
+    verdicts = {i["id"]: i["verdict"] for i in report["items"]}
+    assert verdicts["工程验收3"] == ("failed" if fault == "extra_prefix" else "passed")
+    assert verdicts["工程验收12"] == ("failed" if fault in {"bad_recall", "no_keep"} else "passed")
+    assert verdicts["工程验收59"] == ("failed" if fault == "no_keep" else "partial")
+    if fault == "hidden_reasoning":
+        assert {r["mode"] for r in failures} == {"stream", "nonstream"}
 
 
 def test_healthy_smoke_through_cli_counts_exact_http_requests(endpoint, tmp_path, capsys):

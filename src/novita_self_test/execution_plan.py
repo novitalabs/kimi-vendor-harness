@@ -31,18 +31,19 @@ DIALECTS = {"kimi": "anthropic", "opensource": "opensource"}
 
 
 def check_thinking_dialect(model: str, service: ServiceAccess, plan: dict, cases: list[dict], root: Path) -> None:
-    """Refuse a dialect that cannot carry the selected case's thinking fields.
+    """Check both request compilation and the selected counting convention.
 
-    The two dialects are not interchangeable: `opensource` sends
-    `reasoning_effort` and never `thinking.keep`, so a thinking_keep case would
-    run without its subject on the wire and report a meaningless pass.
+    The opensource compiler drops canonical keep. The vendor's opensource
+    prompt-token suite also shifts the baseline before applying tolerance.
+    Absolute platform counts are only meaningful in the profile's dialect.
     """
     required = load_profile(model, root)["authority"].get("thinking_dialect", "either")
     actual = DIALECTS.get(service.think_mode)
     if required == "either" or actual == required:
         return
     needs = sorted(case["id"] for case in cases
-                   if any("thinking_keep" in step for step in case["steps"]))
+                   if any("thinking_keep" in step or "prompt_tokens" in step["expect"]
+                          for step in case["steps"]))
     if not needs:
         return
     raise ConfigError("thinking_dialect_mismatch",

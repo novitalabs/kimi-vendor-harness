@@ -45,7 +45,9 @@ and summary separately, before either can hide a missing or malformed field.
 
 `共享-assemble-02` is the P0 envelope gate: no chunk may carry an `error` key
 mid-stream, and every chunk id must match `chatcmpl-` plus 24 lowercase hex
-characters. `工程验收38-01` (P1 diagnostic) requires the empty
+characters. `工程验收25-01` (P0.12) requires at least one non-null
+`reasoning_content` string. An empty string counts at this priority.
+`工程验收38-01` (P1.7 diagnostic) requires nonempty reasoning followed by the empty
 `reasoning_content` delta that paces clients, rejects reasoning after it, and
 rejects content or tool calls that start before it. `工程验收32-01`
 (P1 diagnostic) requests a `stop` marker and fails if that marker is delivered in

@@ -16,11 +16,12 @@ counts even when the value is empty or null: an empty `content: ""` on a tool
 frame is a violation, not a harmless placeholder. That is stricter than most
 implementations assume, and it is why the corresponding probe is opt-in.
 
-`thinking.keep` is a normalization rule, not a mode. When thinking is enabled,
-the vendor must normalize before handing to the model: an explicit `interleaved`
-becomes *deleting* the field, while `all` or absent becomes an explicit
-`keep: all`. Getting it backwards silently changes how much history is retained
-in coding-agent sessions — the exact scenario the requirement exists for.
+K3.1 defaults to thinking with max effort. While enabled, `thinking.effort`
+overrides top-level `reasoning_effort`. An explicit `keep=interleaved` removes
+the keep key. Both omitted keep and `keep=all` normalize to an explicit
+`keep=all`. Disabled mode ignores effort and keep. Inspect the effective
+controls and rendered history separately. The [thinking checks](../reasoning/README.md)
+explain what can be verified from the wire and from component captures.
 
 Stop sequences are content-only: they truncate `delta.content` and must not
 touch reasoning or tool arguments, and the marker itself must never be delivered.

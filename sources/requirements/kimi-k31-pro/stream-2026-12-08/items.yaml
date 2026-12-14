@@ -133,8 +133,9 @@ items:
   coverage: wired
   stage: sample
   witnesses:
-  - 共享-assemble-04
+  - 工程验收25-01
   - 共享-assemble-01
+  notes: 2026-12-14 根据镜像文档 revision 3 的 test_stream_spec_thinking 复核。P0.12 接受空字符串，P1.7 的非空增量和结束帧顺序单独判定。
 - id: 工程验收26
   source: P0.13 工具调用首块结构
   requirement: 每个工具调用的首块必须同时携带 index + id + type + function.name + function.arguments=""；type 必须为 "function"。

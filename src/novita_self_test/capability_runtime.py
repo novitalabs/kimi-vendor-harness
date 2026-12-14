@@ -140,13 +140,29 @@ def _object(value: Any, label: str) -> dict:
     return value
 
 
-def usage_of(body: dict[str, Any]) -> Any:
+def _usage_objects(body: dict[str, Any]):
     if body.get("usage") is not None:
-        return body["usage"]
-    for choice in body.get("choices", []):
+        yield body["usage"]
+    choices = body.get("choices")
+    if not isinstance(choices, list):
+        return  # A malformed frame already has a protocol error.
+    for choice in choices:
         if isinstance(choice, dict) and choice.get("usage") is not None:
-            return choice["usage"]
-    return None
+            yield choice["usage"]
+
+
+def usage_of(body: dict[str, Any]) -> Any:
+    return next(_usage_objects(body), None)
+
+
+def _reported_usages(reply: Reply):
+    if reply.usage is not None:
+        yield reply.usage
+    for chunk in reply.chunks:
+        yield from _usage_objects(chunk)
+    for slot in reply.alternatives.values():
+        if "usage" in slot:
+            yield slot["usage"]
 
 
 def _capture_usage(reply: Reply, body: dict) -> None:
@@ -224,7 +240,9 @@ def parse_reply(status: int, text: str, *, stream: bool, headers: dict[str, str]
                                                     "content": "", "reasoning": "", "calls": [], "finish_reason": None}
                 slot["content"] = _text(message.get("content"), "content", reply.errors)
                 slot["reasoning"] = _text(message.get("reasoning_content"), "reasoning_content", reply.errors)
-                if "reasoning_content" not in message and isinstance(message.get("reasoning"), str):
+                if choice.get("usage") is not None:
+                    slot["usage"] = choice["usage"]
+                if message.get("reasoning"):
                     # vLLM's native serializer writes `reasoning`. It is not the
                     # contract field; keep the name for the failure message.
                     reply.misplaced_reasoning = "reasoning"
@@ -298,6 +316,8 @@ def parse_reply(status: int, text: str, *, stream: bool, headers: dict[str, str]
                 slot["frames"] += 1
                 slot["content"] += _text(delta.get("content"), "delta.content", reply.errors)
                 slot["reasoning"] += _text(delta.get("reasoning_content"), "delta.reasoning_content", reply.errors)
+                if delta.get("reasoning"):
+                    reply.misplaced_reasoning = "reasoning"
                 if sum(bool(delta.get(key)) for key in ("content", "reasoning_content", "tool_calls")) > 1:
                     reply.errors.append(WireIssue("stream_channels_overlap", "stream channels overlap in one delta"))
                 if "finish_reason" not in choice:
@@ -445,6 +465,15 @@ def _assert_multi_candidate(reply: Reply, count: int, add) -> None:
                 [*path, "finish_reason"])
 
 
+def _identifies_parameter(error: dict, parameter: str) -> bool:
+    """An unrelated 400 cannot demonstrate rejection of the parameter under test."""
+    name = error.get("param")
+    if name not in (None, "", "None"):
+        return name == parameter
+    # Some gateways drop param while retaining the validator's field path.
+    return re.search(r"(?<![\w.])" + re.escape(parameter) + r"(?!\w|\.\w)", error["message"]) is not None
+
+
 def _assert_expectation(reply: Reply, expect: dict[str, Any], previous: list[Reply], *,
                         request: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     problems = [issue("response_incomplete" if error.category == "incomplete" else "response_invalid", error.message,
@@ -460,6 +489,9 @@ def _assert_expectation(reply: Reply, expect: dict[str, Any], previous: list[Rep
             error = strict_json(reply.raw)["error"]
             if not isinstance(error, dict) or not isinstance(error.get("message"), str):
                 add("error_envelope_invalid", "error must contain a string message")
+            elif (param := expect.get("error_parameter")) and not _identifies_parameter(error, param):
+                add("rejection_cause_unconfirmed", "the rejection does not identify the parameter under test",
+                    param, error.get("param"), ["response", "error", "param"])
         except (ValueError, TypeError, KeyError):
             add("error_envelope_invalid", "missing JSON error object")
     for name, rule in (expect.get("response_headers") or {}).items():
@@ -508,18 +540,25 @@ def _assert_expectation(reply: Reply, expect: dict[str, Any], previous: list[Rep
                                      tool_choice_finished=tool_choice_finished))
     if expect.get("no_marker_leak") and any(marker in reply.content for marker in MARKERS):
         add("marker_leaked", "structural marker leaked into content")
-    if expect.get("reasoning") is False and reply.reasoning:
+    if expect.get("reasoning") is False and (reply.reasoning or reply.misplaced_reasoning):
         add("reasoning_presence_mismatch", "disabled reasoning was emitted", False, True)
     # A counting channel that reports reasoning tokens proves the model reasoned
     # even when no reasoning string is visible; a missing reasoning_content must
     # never be read as "thinking was off".
     if expect.get("reasoning") is False:
-        tokens = ((reply.usage or {}).get("completion_tokens_details") or {})
-        counted = tokens.get("reasoning_tokens") if isinstance(tokens, dict) else None
-        if type(counted) is int and counted > 0:
-            add("reasoning_disabled_ineffective",
-                "thinking.type=disabled still generated reasoning tokens", 0, counted,
-                ["usage", "completion_tokens_details", "reasoning_tokens"])
+        # A final zero cannot erase a positive count in an earlier SSE frame.
+        for usage in _reported_usages(reply):
+            details = usage.get("completion_tokens_details") if isinstance(usage, dict) else None
+            counted = details.get("reasoning_tokens") if isinstance(details, dict) else None
+            if type(counted) is int and counted > 0:
+                add("reasoning_disabled_ineffective",
+                    "disabled thinking still generated reasoning tokens", 0, counted,
+                    ["usage", "completion_tokens_details", "reasoning_tokens"])
+                break
+            if expect.get("usage_details") and usage is not reply.usage and (type(counted) is not int or counted < 0):
+                add("usage_details_invalid", "a reported reasoning counter is missing or invalid", actual=counted,
+                    path=["usage", "completion_tokens_details", "reasoning_tokens"])
+                break
     if expect.get("tools") == "none" and reply.calls:
         add("tool_call_forbidden", "tool_choice none returned calls", 0, len(reply.calls))
     for index, call in enumerate(reply.calls):
@@ -552,6 +591,13 @@ def _assert_expectation(reply: Reply, expect: dict[str, Any], previous: list[Rep
     for value in expect.get("content_contains", []):
         if value not in reply.content:
             add("content_literal_missing", "content missing requested literal", value, reply.content)
+    if "content_numbers" in expect:
+        # Compare whole numbers, in order, in public content only. A longer
+        # number containing the requested digits is not an exact recall.
+        numbers = re.findall(r"[+-]?\d+(?:\.\d+)?", reply.content)
+        if numbers != expect["content_numbers"]:
+            add("content_numbers_mismatch", "public answer differs from the required number sequence",
+                expect["content_numbers"], numbers, ["response", "content"])
     ids = [call.get("id") for call in reply.calls]
     if any(not call_id for call_id in ids) or len(set(ids)) != len(ids):
         add("tool_id_invalid", "tool call ids are empty or duplicated", "unique nonempty ids", ids)
@@ -588,8 +634,13 @@ def _assert_expectation(reply: Reply, expect: dict[str, Any], previous: list[Rep
             add("usage_total_mismatch", "usage total != prompt + completion")
         if "max_completion_tokens" in expect and type(usage.get("completion_tokens")) is int and usage["completion_tokens"] > expect["max_completion_tokens"]:
             add("completion_cap_exceeded", "completion usage exceeds selected output cap", expect["max_completion_tokens"], usage["completion_tokens"])
-        if "prompt_tokens" in expect and usage.get("prompt_tokens") != expect["prompt_tokens"]:
-            add("prompt_tokens_mismatch", "prompt token count differs", expect["prompt_tokens"], usage.get("prompt_tokens"))
+        if "prompt_tokens" in expect:
+            actual = usage.get("prompt_tokens")
+            lower = expect["prompt_tokens"]
+            upper = lower + expect.get("prompt_tokens_max_extra", 0)
+            if type(actual) is not int or not lower <= actual <= upper:
+                add("prompt_tokens_mismatch", "prompt token count differs",
+                    lower if lower == upper else [lower, upper], actual, ["usage", "prompt_tokens"])
         if expect.get("usage_details"):
             for group, key, total in (("prompt_tokens_details", "cached_tokens", "prompt_tokens"),
                                       ("completion_tokens_details", "reasoning_tokens", "completion_tokens")):
@@ -689,8 +740,9 @@ def _outcome(reply: Reply, expect: dict[str, Any], problems: list[dict[str, Any]
             return "failed", failure
         return "execution_invalid", failure
     uncertain = reply.incomplete or reply.finish_reason in ABNORMAL_FINISH_REASONS or (reply.finish_reason == "length" and not expect.get("allow_truncation") and expect.get("finish_reason") != "length") or (reply.finish_reason == "content_filter" and expect.get("finish_reason") != "content_filter")
-    missing_witness = any(problem["code"] == "stream_scenario_unobserved" for problem in problems)
-    incomplete_codes = {"response_incomplete", "output_truncated", "generation_filtered", "generation_interrupted", "stream_scenario_unobserved"}
+    unconfirmed = {"stream_scenario_unobserved", "rejection_cause_unconfirmed"}
+    missing_witness = any(problem["code"] in unconfirmed for problem in problems)
+    incomplete_codes = {"response_incomplete", "output_truncated", "generation_filtered", "generation_interrupted"} | unconfirmed
     if (uncertain or missing_witness) and all(problem["code"] in incomplete_codes for problem in problems):
         return "inconclusive", None
     return ("failed" if problems else "passed"), None

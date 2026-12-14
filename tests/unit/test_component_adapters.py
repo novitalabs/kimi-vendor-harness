@@ -95,6 +95,39 @@ for line in sys.stdin:
     assert codes == {"adapter_result_invalid"}
 
 
+def test_thinking_adapter_checks_precedence_and_keep_field_presence(tmp_path):
+    script = """
+import json, sys
+fault = sys.argv[1]
+for line in sys.stdin:
+    v = json.loads(line)
+    assert set(v) == {"id", "request"}
+    req = v["request"]
+    t = req.get("thinking", {})
+    enabled = t.get("type", "enabled") == "enabled"
+    effort = t.get("effort", req.get("reasoning_effort", "max"))
+    if fault == "outer":
+        effort = req.get("reasoning_effort", effort)
+    controls = {"enabled": enabled, "effort": effort if enabled else None}
+    if enabled and t.get("keep") != "interleaved":
+        if fault != "missing" or "thinking" in req:
+            controls["keep"] = "all"
+    elif fault == "null" and enabled:
+        controls["keep"] = None
+    print(json.dumps({"id": v["id"], "channel": "think" if enabled else "response", "controls": controls}))
+"""
+    command = adapter(tmp_path, script)
+    good = run("thinking", adapter=f"{command} ok")
+    validate_contract(good, "component-report.schema.json")
+    assert good["status"] == "passed" and good["endpoint_requests"] == 0
+    for fault, ids in [("missing", {"thinking.defaults"}), ("null", {"thinking.history_interleaved"}),
+                       ("outer", {"thinking.inner_low_over_high", "thinking.inner_high_over_low",
+                                  "thinking.inner_max_over_low", "thinking.inner_low_over_none"})]:
+        report = run("thinking", adapter=f"{command} {fault}")
+        assert report["status"] == "failed"
+        assert {r["id"] for r in report["results"] if r["status"] == "failed"} == ids
+
+
 def test_a_missing_result_line_is_a_count_mismatch(tmp_path):
     silent = adapter(tmp_path, "import sys\nfor _ in sys.stdin: pass\n")
     report = run("usage", adapter=silent)

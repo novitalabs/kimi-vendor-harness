@@ -57,6 +57,13 @@ BOUNDARIES: dict[str, dict[str, Any]] = {
         "reply": ("messages",),
         "explain": "an OpenAI request -> the ordered normalized message list the renderer will consume",
     },
+    "thinking": {
+        "title": "K3.1 thinking controls",
+        "stage": "normalize",
+        "bundle": "thinking",
+        "reply": ("channel", "controls"),
+        "explain": "a client request -> opening channel and effective effort/keep at the model boundary",
+    },
     "assemble": {
         "title": "Stream assembly",
         "stage": "assemble",

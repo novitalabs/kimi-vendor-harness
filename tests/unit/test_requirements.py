@@ -140,7 +140,7 @@ def test_every_case_answers_to_a_requirement_row(documents):
     """The atlas is complete: no case is orphaned from an official requirement."""
     cases = load_cases(ROOT)
     assert unmapped_cases(documents, cases) == []
-    assert len(cases) == 132
+    assert len(cases) == 144
 
 
 def test_unmapped_is_reported_as_data_not_a_lint_failure(documents):

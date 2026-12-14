@@ -95,6 +95,9 @@ codes:
   - code: content_literal_missing
     family: problem
     stage: render
+  - code: content_numbers_mismatch
+    family: problem
+    stage: render
   - code: content_object_required
     family: problem
     stage: structured
@@ -242,6 +245,9 @@ codes:
   - code: reasoning_disabled_ineffective
     family: problem
     stage: sample
+  - code: rejection_cause_unconfirmed
+    family: problem
+    stage: validate
   - code: reasoning_presence_mismatch
     family: problem
     stage: sample

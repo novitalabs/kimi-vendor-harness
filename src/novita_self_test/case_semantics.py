@@ -33,7 +33,12 @@ def _validate_stream_checks(expect: dict, request: dict, mode: str) -> None:
 
 
 def validate_step(step: dict, request: dict, *, mode: str | None = None) -> None:
-    if "thinking" in step and any(key in request for key in ("thinking", "reasoning_effort")):
+    if step.get("omit_token_parameter") and "token_parameter" in step:
+        raise ConfigError("case_invalid", "cannot pin and omit the token parameter", path=["token_parameter"])
+    kwargs = request.get("chat_template_kwargs")
+    raw_controls = {"thinking", "enable_thinking", "reasoning_effort", "thinking_effort"}
+    if "thinking" in step and (raw_controls.intersection(request)
+                               or isinstance(kwargs, dict) and (raw_controls | {"keep"}).intersection(kwargs)):
         raise ConfigError("case_invalid", "canonical thinking cannot be combined with raw fields", path=["thinking"])
     if step.get("thinking") is True and not step.get("effort"):
         raise ConfigError("case_invalid", "canonical thinking=true requires an explicit verified effort", path=["effort"])
@@ -52,6 +57,14 @@ def validate_step(step: dict, request: dict, *, mode: str | None = None) -> None
             if requested != branch["multi_candidate"]["n"]:
                 raise ConfigError("case_invalid", "multi_candidate must match request n",
                                   path=["expect", "multi_candidate", "n"])
+        if "error_parameter" in branch and not (400 <= branch["status"] < 500 and branch.get("error_object")):
+            raise ConfigError("case_invalid", "error_parameter requires a 4xx error_object expectation",
+                              path=["expect", "error_parameter"])
+        if "content_numbers" in branch and branch["status"] != 200:
+            raise ConfigError("case_invalid", "content_numbers requires a successful reply", path=["expect", "content_numbers"])
+        if "prompt_tokens_max_extra" in branch and not (branch["status"] == 200 and "prompt_tokens" in branch):
+            raise ConfigError("case_invalid", "prompt_tokens_max_extra requires a successful prompt_tokens check",
+                              path=["expect", "prompt_tokens_max_extra"])
         if branch["status"] != 200:
             continue  # Preserve raw malformed/alias rejection probes.
         _validate_success_expectation(branch, step, request)
@@ -68,11 +81,12 @@ def _validate_success_expectation(expect: dict, step: dict, request: dict) -> No
     if finish is not None and finish not in {"stop", "length", "tool_calls", "content_filter"}:
         raise ConfigError("case_invalid", "unknown expected finish_reason", path=["expect", "finish_reason"])
     raw_thinking = request.get("thinking")
-    # Conflicting raw aliases are deliberate precedence probes; don't guess which wins.
+    # Disabled Kimi thinking ignores effort, including an outer fallback.
     disabled = (step.get("thinking") is False
                 or "thinking" not in request and request.get("reasoning_effort") == "none"
-                or "reasoning_effort" not in request and isinstance(raw_thinking, dict) and raw_thinking.get("type") == "disabled")
-    if disabled and expect.get("reasoning") is True:
+                or isinstance(raw_thinking, dict) and raw_thinking.get("type") == "disabled")
+    stream = expect.get("stream_checks", {})
+    if disabled and (expect.get("reasoning") is True or stream.get("reasoning_delta") or stream.get("thinking_boundary")):
         raise ConfigError("case_invalid", "reasoning expectation contradicts disabled thinking", path=["expect", "reasoning"])
     global_tools = request.get("tools", [])
     if not isinstance(global_tools, list):

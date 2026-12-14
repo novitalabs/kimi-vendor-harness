@@ -69,8 +69,8 @@ features:
   error_handling:
     expectation: required
     evidence: *serving
-# Three tiers only. K3.1 dropped the K3 `medium` tier; an unlisted value is
-# unknown and blocks the bound execution rather than being guessed.
+# Three tiers on thinking.effort. Acceptance of another value on the
+# compatibility field reasoning_effort does not expand the official set.
 efforts:
   low:
     expectation: required
@@ -88,8 +88,8 @@ authority:
   api_contract: sources/provenance.yaml#k31_serving_requirements
   stream_protocol: kimi-stream-k31
   # ENG-1 requires the Anthropic-style thinking object. The opensource dialect
-  # sends reasoning_effort instead and never carries thinking.keep, so a run in
-  # that dialect would silently stop exercising the preserve-thinking contract.
+  # compiles canonical intent to reasoning_effort without thinking.keep and
+  # uses a different convention for absolute prompt token counts.
   thinking_dialect: anthropic
   unknowns:
   - Checkpoint encoder/tokenizer parity is not certified by this API contract
@@ -99,7 +99,9 @@ authority:
     handed to their own environments; this profile covers engineering acceptance.
 notes:
 - K3.1 Pro is the only supported Kimi model. K3 and K3-Flash profiles are retired.
-- Thinking is enabled by default with effort=max; low/high/max are the only tiers.
+- Thinking defaults to enabled. thinking.effort defaults to max and accepts low,
+  high and max. It takes precedence over reasoning_effort. Disabled mode ignores
+  effort and keep. Wire success alone cannot establish the effective values.
 - temperature is fixed at 1.0 while thinking is enabled; a different value is an
   HTTP 400 contract response, not a sampling preference.
 - max_tokens defaults to 131072 and vendor prompts must not inject a system message.

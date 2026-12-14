@@ -6,8 +6,8 @@ document:
   title: "New Model Feature Spec List for Vendor — K3.1"
   locator_scheme: "章节号 1..5；版本取本仓库最后核对官方文档的日期"
   note: >-
-    官方条目描述的是「插入什么选项消息」这种实现机制，本仓库只验证可观测的行为要求那一半；
-    插入位置与模板文本属于实现细节，session 读原文自行决定。
+    2026-12-14 复核第 4 节及其脚本（文档 revision 1）。此表记录端点可观察的验收行为。
+    thinking 组件单独检查生效字段和起始通道，组件结果不计入此表。
 items:
   - id: 工程验收55
     source: "1. Dynamically Loaded Tools"
@@ -44,19 +44,20 @@ items:
     group: feature
     mandatory: true
     entry: wire
-    coverage: wired
+    coverage: partial
     stage: sample
-    witnesses: [共享-sample-03, 共享-sample-02, 共享-sample-01, 工程验收58-01]
+    witnesses: [共享-sample-01, 共享-sample-02, 共享-sample-03, 共享-sample-04, 共享-sample-05, 共享-sample-06, 共享-sample-07, 共享-sample-08, 共享-sample-09, 共享-sample-10, 工程验收58-01, 工程验收58-02, 工程验收58-03]
+    notes: 端点验证三档、默认值、关闭行为和兼容字段是否可用。冲突请求被接受无法证明实际优先级。使用 thinking 组件核验实际强度。
   - id: 工程验收59
     source: "4. Thinking Effort — keep 归一化"
     requirement: "当最终生效的 thinking.type 为 enabled 时，必须先归一化 thinking.keep：client 显式设置 interleaved 时删除 keep 字段；显式设置 all 或未设置时显式设置 keep=all。"
     group: feature
     mandatory: true
     entry: wire
-    coverage: wired
+    coverage: partial
     stage: normalize
-    witnesses: [共享-normalize-02, 工程验收59-01, 工程验收59-02]
-    notes: "本仓库验证三种 keep 输入都被接受且产生公开输出；归一化后的内部取值不可从线上观测。"
+    witnesses: [共享-normalize-02, 工程验收59-01, 工程验收59-02, 工程验收59-03]
+    notes: 使用历史消息和 prompt_tokens 对照检查保留行为。线上无法观察归一化后 keep 的存在性，另用 thinking 组件检查。
   - id: 工程验收60
     source: "5. RGBA 图片处理"
     requirement: "带透明通道的图片必须按配置完成 alpha 复合，不能因上游无条件 RGB 转换而丢失透明信息；必须支持 white / black / gray / chessboard 四种填充方式；当前默认 8px 棋盘格，并在 resize 后执行填充。"

@@ -183,9 +183,19 @@ def test_a_dialect_that_cannot_carry_keep_is_refused_before_any_request():
 
 
 def test_the_dialect_guard_does_not_block_unrelated_cases():
-    # A case that does not author thinking_keep is unaffected by the dialect.
+    # Relative checks and canonical smoke probes still support both dialects.
     plan = create_plan(model="kimi-k31-pro", selectors=["共享-sample-02"], service=_access("opensource"))
     assert plan["request_budget"] == 1
+
+
+def test_platform_prompt_counts_do_not_grade_an_opensource_counter():
+    ids = ["工程验收3-01", "工程验收58-03", "共享-render-01"]
+    with pytest.raises(ConfigError) as exc:
+        create_plan(model="kimi-k31-pro", selectors=ids, service=_access("opensource"))
+    assert exc.value.code == "thinking_dialect_mismatch"
+    assert exc.value.actual["affected_cases"] == sorted(ids)
+    plan = create_plan(model="kimi-k31-pro", selectors=ids, service=_access("kimi"))
+    assert plan["request_budget"] == 5
 
 
 def test_the_supported_dialect_plans_the_keep_case():

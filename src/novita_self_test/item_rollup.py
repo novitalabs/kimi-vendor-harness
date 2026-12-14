@@ -113,8 +113,8 @@ def item_verdict(item: dict, results_by_case: dict[str, list[dict]], selected: s
         verdict = "blocked"
         reason = "witness case did not produce a contract verdict"
     elif statuses <= {"passed", "observed"} and not missing and item["coverage"] == "wired":
-        verdict = "observed" if "observed" in statuses or any(row["status"] == "observed" for row in witnesses) else "passed"
-        reason = "every declared witness passed"
+        verdict = "observed" if "observed" in statuses else "passed"
+        reason = "a witness is observation-only" if verdict == "observed" else "every declared witness passed"
     else:
         # Selected witnesses passed, but the row is not fully exercised: either
         # the plan selected a subset, or the coverage is only partial.
@@ -136,7 +136,7 @@ def item_summary(documents: list[dict], cases: list[dict], results: list[dict],
     mandatory = [row for row in items if row["mandatory"]]
     wired_mandatory = [row for row in mandatory if row["entry"] == "wire" and row["coverage"] != "gap"]
     failed = [row["id"] for row in wired_mandatory if row["verdict"] == "failed"]
-    incomplete = [row["id"] for row in wired_mandatory if row["verdict"] in {"blocked", "not_run", "partial"}]
+    incomplete = [row["id"] for row in wired_mandatory if row["verdict"] not in {"passed", "failed"}]
     return {
         "items": items,
         "gate": {

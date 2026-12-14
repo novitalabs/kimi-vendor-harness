@@ -30,7 +30,10 @@ TOKEN_RE = re.compile(r"\w+|[^\w\s]")
 # Faults that make the fixture violate the contract on purpose.
 FAULTS = {
     "bad_prefix": "send a non-thinking opening prefix in thinking mode",
-    "no_keep": "accept thinking.keep but behave as if it were dropped",
+    "no_keep": "accept thinking.keep but drop prior reasoning",
+    "bad_recall": "return an incorrect number with the correct prompt count",
+    "extra_prefix": "add four tokens to the single-user prompt baseline",
+    "hidden_reasoning": "emit no thinking text but charge reasoning tokens in disabled mode",
     "cached_one": "report cached_tokens=1 on a miss (header and usage agree)",
     "no_usage_header": "omit X-Msh-Usage-Prompt-Tokens",
     "batched_args": "emit tool arguments in one frame",
@@ -52,10 +55,24 @@ def content_text(content: Any) -> str:
     return ""
 
 
-def prompt_tokens(req: dict[str, Any]) -> int:
+def preserve_probe(req: dict[str, Any]) -> bool:
+    return any(m.get("content") == "告诉我你上一轮的思考过程" for m in req.get("messages", []))
+
+
+def prompt_tokens(req: dict[str, Any], faults: set[str]) -> int:
+    # These are published fixture values, not a tokenizer implementation.
+    if req.get("messages") == [{"role": "user", "content": "Hello, how are you?"}] and req.get("reasoning_effort") == "max":
+        return 95 if "extra_prefix" in faults else 91
+    if req.get("messages") == [{"role": "system", "content": "你是一个简洁、准确的助手。"},
+                               {"role": "user", "content": "你好"}] and "reasoning_effort" in req:
+        return 103 if req["reasoning_effort"] == "max" else 104
+    if preserve_probe(req) and "no_keep" not in faults:
+        return 160
     total = 3
     for message in req.get("messages") or []:
         total += len(TOKEN_RE.findall(content_text(message.get("content"))))
+        if thinking_on(req) and "no_keep" not in faults:
+            total += len(TOKEN_RE.findall(message.get("reasoning_content") or ""))
         for call in message.get("tool_calls") or []:
             total += len(TOKEN_RE.findall(json.dumps(call.get("function") or {}, ensure_ascii=False)))
     if req.get("tools") or any(message.get("tools") for message in req.get("messages") or []):
@@ -169,7 +186,7 @@ def sample_arguments(tool: dict) -> str:
 
 
 def usage_for(req: dict[str, Any], completion: int, faults: set[str], reasoning: int = 0) -> dict:
-    prompt = prompt_tokens(req)
+    prompt = prompt_tokens(req, faults)
     cached = 1 if "cached_one" in faults else 0
     return {"prompt_tokens": prompt, "completion_tokens": completion,
             "total_tokens": prompt + completion,
@@ -443,11 +460,12 @@ def body_chunks(req: dict[str, Any], faults: set[str]) -> tuple[list[dict], dict
         finish = "tool_calls"
     else:
         reply = reply_text(req, last_user)
+        if preserve_probe(req):
+            reply = "473, 921, 235" if faults & {"bad_recall", "no_keep"} else "473, 921, 235, 215, 222"
         cap = output_cap(req)
         finish = "stop"
-        if cap is not None and cap < 1:
-            # A cap below one token cannot produce content; the contract allows
-            # an empty turn only with a truncation finish reason.
+        if cap is not None and cap <= 1:
+            # Prompt-only probes budget a single token and permit truncation.
             finish = "length"
         else:
             step = max(1, len(reply) // 3)
@@ -458,12 +476,12 @@ def body_chunks(req: dict[str, Any], faults: set[str]) -> tuple[list[dict], dict
                 chunks.append(frame({"content": ""}))
                 close_internal(True)
 
-    reasoning = 5 if enabled else 0
+    reasoning = 5 if enabled or "hidden_reasoning" in faults else 0
     completion = sum(len(TOKEN_RE.findall(json.dumps(chunk))) for chunk in chunks) // 3
     if (cap := output_cap(req)) is not None:
         # Report what was actually produced, never more than the cap allows.
         completion = min(completion, cap)
-    usage = usage_for(req, completion, faults, reasoning)
+    usage = usage_for(req, completion, faults, min(reasoning, completion))
     # P0.4: the finish frame carries per-candidate usage regardless of include_usage.
     chunks.append(frame({}, finish, usage=usage))
     return chunks, usage

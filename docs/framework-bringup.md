@@ -53,6 +53,13 @@ Unknown multimodal support has no dedicated endpoint fixture and is not a pass.
 
 ## 2. Verify components offline
 
+For K3.1, compare the effective thinking controls before sampling.
+The [thinking adapter protocol](../knowledge/reasoning/README.md#checking-the-effective-controls)
+specifies the input, output and evidence required. The message-only
+`normalize` boundary cannot establish precedence or keep-key deletion.
+Run the two checks separately and retain the model alias, image identity
+and vector digest for each capture.
+
 ### Renderer/tokenizer parity
 
 Generate authoritative goldens with the pinned checkpoint encoder separately
