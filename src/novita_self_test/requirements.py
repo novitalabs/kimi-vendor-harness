@@ -19,7 +19,7 @@ from jsonschema.exceptions import SchemaError
 
 from .config import ConfigError, find_secret, safe_path, workspace_root
 from .contracts import SCHEMA_VERSION
-from .model_contract import check_key, load_profile, read_yaml
+from .model_contract import check_key, load_profile, read_yaml, contract_groups
 
 # The stages a requirement can land on. These are the pages under
 # knowledge/pipeline/ and the `stage` values in knowledge/failures.yaml, so a
@@ -65,15 +65,10 @@ def load_documents(model: str, *, root: Path | None = None) -> list[dict[str, An
 
 
 def _read_registry(path: Path) -> dict[str, Any]:
-    import yaml
-
     try:
-        value = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
+        return read_yaml(path)
+    except ConfigError as exc:
         raise ConfigError("requirements_invalid", f"cannot read requirement items: {path}") from exc
-    if not isinstance(value, dict):
-        raise ConfigError("requirements_invalid", f"expected a mapping: {path}")
-    return value
 
 
 def load_items(model: str, revision: str, *, root: Path | None = None) -> dict[str, Any]:
@@ -238,6 +233,15 @@ def validate_documents(documents: list[dict[str, Any]], cases: list[dict], *,
             seen[item["id"]] = revision
     if documents:
         profile = load_profile(documents[0]["model"], root)
+        from .case_catalog import matches
+
+        for name, selectors in contract_groups(profile).items():
+            for selector in selectors:
+                known = (any(fnmatch.fnmatchcase(key, selector[5:]) for key in seen)
+                         if selector.startswith("item:") else any(matches(case, selector) for case in cases))
+                if not known:
+                    problems.append(_problem("requirements_invalid", "unknown test group member",
+                                             actual=selector, path=["contract", "test_groups", name]))
         for item_id in profile["contract"].get("thinking_items", []):
             if item_id not in seen:
                 problems.append(_problem("requirements_invalid", "thinking group references an unknown item",

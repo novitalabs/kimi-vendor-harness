@@ -1,0 +1,139 @@
+"""Read archived v1 receipts without re-running their producer or consulting a credential."""
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+from pathlib import Path
+
+from .config import ConfigError, canonical_hash, find_secret, safe_path, strict_json
+from .contracts import SCHEMA_VERSION, validate_contract
+from .execution_plan import load_plan
+from .item_rollup import item_verdict
+from .report_comparison import load_report
+
+
+def require(condition, message):
+    if not condition:
+        raise ConfigError("run_evidence_invalid", message)
+
+
+def read_object(path: Path, schema: str | None = None) -> dict:
+    try:
+        data = strict_json(path.read_text(encoding="utf-8"), reject_duplicates=True)
+        if not isinstance(data, dict):
+            raise ValueError
+        if schema:
+            validate_contract(data, schema)
+        return data
+    except (OSError, ValueError, ConfigError, RecursionError) as exc:
+        # Never echo raw gateway fields, HTTP bodies or schema error instances.
+        raise ConfigError("run_evidence_invalid", "cannot read a valid evidence object") from exc
+
+
+def _coord(row):
+    return tuple(row.get(k) for k in ("id", "repeat", "group", "step", "mode"))
+
+
+@dataclass(frozen=True)
+class Receipt:
+    ordinal: int
+    request_sha256: str
+    status: int | None
+    headers: dict
+    usage: dict
+    coordinate: tuple
+
+
+@dataclass(frozen=True)
+class SavedRun:
+    plan: dict
+    report: dict
+    report_sha256: str
+    receipts: list[Receipt]
+
+    def by_trace(self, header: str) -> dict[str, Receipt]:
+        index = {}
+        for receipt in self.receipts:
+            trace = receipt.headers.get(header)
+            if not trace or str(trace).lower() in {"none", "null"}:
+                continue
+            require(isinstance(trace, str) and not find_secret(trace) and trace not in index,
+                    "ambiguous or unsafe response trace")
+            index[trace] = receipt
+        return index
+
+
+def read_run(directory: Path) -> SavedRun:
+    """Check byte bindings and identities. Keep original endpoint verdicts and redactions."""
+    directory = directory.resolve()
+    plan = load_plan(safe_path(directory, "plan.json"))
+    report_path = safe_path(directory, "report.json")
+    report_hash = hashlib.sha256(report_path.read_bytes()).hexdigest()
+    report = load_report(report_path)
+    require(hashlib.sha256(report_path.read_bytes()).hexdigest() == report_hash, "report changed while reading")
+    require(plan["schema_version"] == report["schema_version"] == SCHEMA_VERSION
+            and plan["plan_sha256"] == canonical_hash({k: v for k, v in plan.items() if k != "plan_sha256"})
+            and all(plan.get(k) == report.get(k) for k in ("plan_sha256", "model", "contract", "target", "repeat"))
+            and plan["target"] and plan["request_budget"] == report["planned_requests"] == len(plan["units"]),
+            "expected a matching v1 plan and report")
+    units = {_coord(u): u for u in plan["units"]}
+    require(len(units) == len(plan["units"]), "duplicate plan coordinates")
+    pending = {c["id"] for c in plan["cases"] if c["missing_requirements"]}
+    receipts = []
+    for ordinal, result in enumerate(report["results"], 1):
+        if result["status"] in {"unsupported", "contract_unknown"}:
+            require(result["id"] in pending and not result.get("evidence"), "unexpected unsupported case")
+            pending.remove(result["id"])
+            continue
+        coord = _coord(result)
+        unit = units.pop(coord, None)
+        require(unit is not None, "missing or duplicate result coordinates")
+        name = result.get("evidence")
+        if not name:
+            require(result["status"] == "not_run" and report["stop_reason"], "missing receipt")
+            continue
+        expected_name = f"{coord[0]}-{coord[1]}-{coord[2]}-{coord[4]}-{coord[3]}.json"
+        require(name == expected_name, "unexpected receipt filename")
+        path = safe_path(directory, name)
+        raw = path.read_bytes()
+        require(hashlib.sha256(raw).hexdigest() == result.get("evidence_sha256"), "receipt digest mismatch")
+        try:
+            evidence = strict_json(raw.decode("utf-8"), reject_duplicates=True)
+            validate_contract(evidence, "evidence.schema.json")
+        except (ValueError, ConfigError, RecursionError) as exc:
+            raise ConfigError("run_evidence_invalid", "invalid receipt") from exc
+        require(canonical_hash(evidence["result"]) == canonical_hash({k: v for k, v in result.items()
+                                                                     if k != "evidence_sha256"})
+                and evidence["binding_sha256"] == unit["binding_sha256"]
+                and evidence["template_request_sha256"] == unit["request_sha256"]
+                and canonical_hash(evidence["expect"]) == unit["expect_sha256"]
+                and canonical_hash(evidence["request"]) == evidence["request_sha256"]
+                and (unit["binding_sha256"] != canonical_hash(None)
+                     or evidence["request_sha256"] == unit["request_sha256"]),
+                "receipt request, binding, assertion or result mismatch")
+        if not evidence["request_sent"]:
+            require(result["status"] in {"not_run", "execution_invalid"}, "unexpected unsent request")
+            continue
+        require(result["status"] != "not_run", "unexpected sent request")
+        response = evidence["response"] or {}
+        usage = response.get("usage")
+        receipts.append(Receipt(ordinal, evidence["request_sha256"], response.get("status"),
+                                response.get("headers") or {}, usage if isinstance(usage, dict) else {}, coord))
+    require(not units and not pending and len(receipts) == report["actual_requests"], "incomplete run manifest")
+    # Check the aggregate against the receipt-bound units, including shared rows.
+    by_case = {}
+    for result in report["results"]:
+        by_case.setdefault(result["id"], []).append(result)
+    require(set(by_case) == {case["id"] for case in plan["cases"]}, "case set differs from plan")
+    items = {item["id"]: item for item in report["items"]}
+    require(len(items) == len(report["items"]) and set(items) == {i["id"] for i in plan["items"]},
+            "item set differs from plan")
+    for raw_item in plan["items"]:
+        if raw_item["entry"] == "wire":
+            actual = items[raw_item["id"]]
+            computed = item_verdict(raw_item, by_case, set(by_case))
+            # Older v1 reports omitted nested problem codes. Recover them from the receipts.
+            require(all(actual.get(k) == computed[k] for k in
+                        ("mandatory", "coverage", "entry", "witnesses", "missing_witnesses", "verdict")),
+                    "item verdict differs from the recorded units")
+    return SavedRun(plan, report, report_hash, receipts)

@@ -1,6 +1,7 @@
 """Frozen plans detect local drift; hashes are integrity checks, not authorization."""
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import math
 import os
@@ -12,7 +13,7 @@ from .case_catalog import build_plan, load_cases, select_cases
 from .request_preparation import MAX_RESPONSE_BYTES, PreparedStep, prepare_steps, token_parameter
 from .config import ConfigError, ServiceAccess, canonical_hash, redact, safe_path, strict_json, workspace_root
 from .contracts import SCHEMA_VERSION, validate_contract
-from .model_contract import definition_files, identity
+from .model_contract import definition_files, identity, load_profile, contract_groups
 from .protocols import ChatProtocol, resolve_protocol
 
 NETWORK_ENV = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy",
@@ -26,7 +27,12 @@ def file_hash(path: Path) -> str:
 def producer_identity(root: Path) -> dict[str, str]:
     files = [*sorted((root / "src/novita_self_test").rglob("*.py")),
              *sorted((root / "schemas").glob("*.schema.json")), root / "pyproject.toml", root / "uv.lock"]
-    return {"version": __version__, "source_sha256": canonical_hash({path.relative_to(root).as_posix(): file_hash(path) for path in files})}
+    hashes = {path.relative_to(root).as_posix(): file_hash(path) for path in files}
+    # Execution detects every change. Comparison can tolerate presentation-only edits.
+    presentation = {"src/novita_self_test/cli.py", "src/novita_self_test/reporting.py"}
+    evaluation = {name: digest for name, digest in hashes.items() if name not in presentation}
+    return {"version": __version__, "source_sha256": canonical_hash(hashes),
+            "evaluation_sha256": canonical_hash(evaluation)}
 
 
 def _inputs(cases: list[dict], model: str, root: Path) -> dict[str, str]:
@@ -62,36 +68,72 @@ def _seal(plan: dict) -> dict:
     return plan
 
 
+def _selection(cases: list[dict], documents: list[dict], profile: dict, selectors: list[str] | None,
+               filters: list[str] | None, excludes: list[str] | None) -> tuple[list[dict], dict]:
+    """Groups are unions. Keep each filter as one set of alternatives."""
+    groups = contract_groups(profile)
+    intent = {"select": selectors or ["smoke"], "filter": filters or [], "exclude": excludes or []}
+    item_ids = [row["id"] for doc in documents for row in doc["items"]]
+
+    def expand(terms):
+        expanded = []
+        for term in terms:
+            if not term.startswith("group:"):
+                expanded.append(term)
+                continue
+            name = term[len("group:"):]
+            if name not in groups:
+                raise ConfigError("selector_not_found", "no such test group for this contract",
+                                  actual=term, expected=sorted(groups), path=["select"])
+            expanded.extend(groups[name])
+        direct, witnesses = req.resolve_item_selectors(expanded, documents, cases)
+        rows = {key for s in expanded if s.startswith("item:") for key in item_ids
+                if fnmatch.fnmatchcase(key, s[5:])}
+        return [*direct, *sorted(set(witnesses))], rows
+
+    terms, requested = expand(intent["select"])
+    excluded, removed = expand(intent["exclude"])
+    subsets = []
+    for term in intent["filter"]:
+        alternatives, rows = expand([term])
+        subsets.append({case["id"] for case in select_cases(cases, alternatives)})
+        if not requested:
+            requested = rows
+    selected = select_cases(cases, terms, excludes=excluded, witness_filters=subsets)
+    intent["requested_items"] = [key for key in item_ids if key in requested - removed]
+    return selected, intent
+
+
+def check_output_budget(plan: dict, limit: int | None) -> None:
+    """A local planning ceiling. A default-limit probe still depends on the server."""
+    if limit is None:
+        return
+    if type(limit) is not int or limit < 0:
+        raise ConfigError("output_budget_invalid", "max output tokens must be a nonnegative integer")
+    frozen = plan.get("execution", {}).get("max_output_tokens")
+    if frozen is not None and limit > frozen:
+        raise ConfigError("plan_override_invalid", "output ceiling cannot exceed the reviewed plan")
+    if plan["max_output_tokens_budget"] > limit:
+        raise ConfigError("output_budget_exceeded", "planned output exceeds the token ceiling",
+                          expected=limit, actual=plan["max_output_tokens_budget"], path=["max_output_tokens_budget"])
+
+
 def create_plan(*, model: str, selectors: list[str] | None = None,
                 filters: list[str] | None = None, excludes: list[str] | None = None, repeat: int = 1,
                 service: ServiceAccess | None = None, max_requests: int = 32, timeout: float = 120,
+                max_output_tokens: int | None = None,
                 root: Path | None = None, retest: dict | None = None) -> dict:
     root = (root or workspace_root()).resolve()
     cases = load_cases(root, model=model)
     documents = req.load_documents(model, root=root)
-    # `item:` is a requirement-alias, resolved before case selector semantics so
-    # union/filter/exclude keep working unchanged.
-    selectors, expanded = req.resolve_item_selectors(selectors, documents, cases)
-    if expanded:
-        selectors = [*selectors, *sorted(set(expanded))]
-    # Each item filter matches any of its witnesses. Separate filters still intersect.
-    case_filters, witness_filters = [], []
-    for selector in filters or []:
-        if selector.startswith("item:"):
-            _, witnesses = req.resolve_item_selectors([selector], documents, cases)
-            witness_filters.append(set(witnesses))
-        else:
-            case_filters.append(selector)
-    excludes, exclude_expanded = req.resolve_item_selectors(excludes, documents, cases)
-    if exclude_expanded:
-        excludes = [*excludes, *sorted(set(exclude_expanded))]
-    selected = select_cases(cases, selectors, filters=case_filters, excludes=excludes, witness_filters=witness_filters)
-    return _freeze(selected, model=model, repeat=repeat, service=service,
+    selected, selection = _selection(cases, documents, load_profile(model, root), selectors, filters, excludes)
+    return _freeze(selected, selection=selection, max_output_tokens=max_output_tokens, model=model, repeat=repeat, service=service,
                    max_requests=max_requests, timeout=timeout, root=root, retest=retest)[0]
 
 
 def _freeze(cases: list[dict], *, model: str, repeat: int, service: ServiceAccess | None,
             max_requests: int, timeout: float, root: Path, retest: dict | None = None,
+            selection: dict | None = None, max_output_tokens: int | None = None,
             archived_execution: dict | None = None) -> tuple[dict, list]:
     # Hash before and after resolving fixtures so the plan never approves mixed bytes.
     before = _inputs(cases, model, root)
@@ -100,11 +142,15 @@ def _freeze(cases: list[dict], *, model: str, repeat: int, service: ServiceAcces
     if any(case["id"] not in current_cases or current_cases[case["id"]] != case for case in cases):
         raise ConfigError("plan_drift", "selected case snapshots changed before freezing; create a new plan")
     plan = build_plan(cases, model=model, repeat=repeat, root=root)
+    check_output_budget(plan, max_output_tokens)
+    plan["selection"] = selection or {"select": [c["id"] for c in cases], "filter": [], "exclude": [], "requested_items": []}
     if service is not None and service.model_family != model:
         raise ConfigError("model_mismatch", "service model_family does not match plan")
     wire = plan["contract_authority"]["stream_protocol"]
     protocol = resolve_protocol(wire) if wire else None
     config = archived_execution or execution_config(max_requests=max_requests, timeout=timeout, protocol=protocol)
+    if archived_execution is None:
+        config["max_output_tokens"] = max_output_tokens
     if service is not None and protocol is not None:
         protocol.validate_target(service.think_mode, plan["contract_authority"], cases)
     if service is not None and plan["request_budget"] > max_requests:
@@ -174,11 +220,15 @@ def _verify(plan: dict, service: ServiceAccess, root: Path | None, *, archived: 
         for path, digest in plan["inputs"].items():
             if file_hash(safe_path(root, path)) != digest:
                 raise ConfigError("plan_drift", "case/profile/fixture inputs changed; create a new plan")
-        available = {case["id"]: case for case in load_cases(root, model=plan["model"])}
-        ids = [case["id"] for case in plan["cases"]]
-        if len(set(ids)) != len(ids) or any(id not in available for id in ids):
-            raise ConfigError("plan_drift", "selected case ids changed")
-        current, prepared = _freeze([available[id] for id in ids], model=plan["model"], repeat=plan["repeat"],
+        intent = plan.get("selection")
+        if not intent:
+            raise ConfigError("plan_drift", "plan lacks frozen selectors, create a new plan")
+        selected, selection = _selection(load_cases(root, model=plan["model"]),
+                                         req.load_documents(plan["model"], root=root),
+                                         load_profile(plan["model"], root), intent["select"],
+                                         intent["filter"], intent["exclude"])
+        current, prepared = _freeze(selected, model=plan["model"], repeat=plan["repeat"],
+                                    selection=selection, max_output_tokens=plan["execution"].get("max_output_tokens"),
                                     service=service, root=root, max_requests=plan["execution"]["max_requests"],
                                     timeout=plan["execution"]["timeout_seconds"], retest=plan["retest"],
                                     archived_execution=plan["execution"] if archived else None)

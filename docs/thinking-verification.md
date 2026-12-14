@@ -11,13 +11,12 @@ Run this preview from a checkout with the [harness environment](../README.md#ins
 active. The numbers name official rows in the [requirements registry](../sources/requirements/kimi-k31-pro/).
 
 ```bash
-selection=()
-for number in 0 1 3 10 11 12 25 38 58 59; do
-  selection+=(--select "item:工程验收$number")
-done
-kimi-harness plan "${selection[@]}" --format summary
+kimi-harness plan --select group:thinking --max-requests 39 \
+  --max-output-tokens 32967 --format summary
 ```
 
+The group expands the profile's `thinking_items` in the same order as
+the explicit item union (0, 1, 3, 10, 11, 12, 25, 38, 58 and 59).
 At this revision one repetition costs 26 cases, 39 requests and at most 32,967
 output tokens. The `n=2` probe counts once for traffic and twice for its
 64-token completion cap. The ten rows include the optional P1.7 diagnostic and the

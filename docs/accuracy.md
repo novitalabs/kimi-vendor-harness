@@ -83,6 +83,10 @@ Read the report with these constraints in mind.
   taken on the vendor's tree at certification time. A checkout that collects a
   different number of tests gets `comparable: false`, `match: null` and
   `official_suite_not_comparable` — reported, not dressed up as a mismatch.
+- The [relay](agent-use.md#official-suite-results) records `provenance`.
+  A matching count requires the full executable checkout pin, clean Git
+  status and the reviewed invocation to qualify as an official pass.
+  Keep generated reports outside the verifier checkout.
 - **Read every count next to `revision`.** The vendor adds cases between
   revisions — at `2839935` the suites collect 122 / 220 / 19 / 548 against a
   sheet that says 120 / 75 / 19 / 490. These totals include offline tests. The report

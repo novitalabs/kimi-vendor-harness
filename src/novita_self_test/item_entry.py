@@ -103,4 +103,3 @@ def build_command(row: dict[str, Any], service: ServiceAccess, root: Path) -> st
 def _harness_command() -> str:
     launcher = Path(sys.executable).parent / "kimi-harness"
     return str(launcher) if launcher.is_file() else "kimi-harness"
-

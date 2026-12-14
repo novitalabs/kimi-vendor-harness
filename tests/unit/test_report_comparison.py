@@ -148,3 +148,24 @@ def test_service_stop_never_replans_the_unexecuted_tail():
              "results": [{"id": "direct", "status": "failed"},
                          {"id": "tail", "status": "not_run"}]}
     assert failed_ids(value) == []
+
+
+def test_a_relabelled_item_or_missing_unit_digest_cannot_certify_a_fix():
+    a = report("failed")
+    a.update(schema_version=1, contract={"vendor": "fixture"}, repeat=1, actual_requests=1, planned_requests=1)
+    a["results"][0]["evidence_sha256"] = "a" * 64
+    a["items"] = [{"id": "item", "entry": "wire", "coverage": "wired", "group": "feature",
+                   "mandatory": True, "verdict": "failed", "missing_witnesses": [],
+                   "witnesses": [{"case": "case", "status": "failed", "units": {"failed": 1}}]}]
+    b = copy.deepcopy(a)
+    b["items"][0]["verdict"] = "passed"
+    assert compare(a, b)["status"] == "incomplete"
+    assert compare(a, b)["item_delta"][0]["transition"] == "changed_evidence"
+    b["items"][0]["witnesses"][0].update(status="passed", units={"passed": 1})
+    b["results"][0]["status"] = "passed"
+    assert compare(a, b)["status"] == "passed"
+    b["actual_requests"] = 0
+    assert compare(a, b)["status"] == "incomplete"
+    b["actual_requests"] = 1
+    del b["results"][0]["evidence_sha256"]
+    assert compare(a, b)["changes"][0]["transition"] == "not_comparable"

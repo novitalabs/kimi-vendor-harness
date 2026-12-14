@@ -12,6 +12,7 @@ and its command is `kimi-harness`.
 | [Model contract](docs/model-contracts.md) | Select a vendor, model release, requirements, cases, component vectors and official suites. |
 | [Wire protocol](src/novita_self_test/protocols.py) | Compile requests and apply the checks for Kimi or the supported Chat Completions subset. |
 | [Serving target](cases/service-access.example.json) | Bind the same contract to a particular endpoint, model alias, engine build and gateway. |
+| [Gateway evidence](docs/gateway-evidence.md) | Join redacted attempts to saved receipts and report routing, retry and error rewrite evidence offline. |
 | [Evidence and verdicts](docs/agent-use.md#read-a-wire-report) | Retain redacted request receipts, assess each requirement and compare compatible runs. |
 
 **Kimi K3.1-Pro** (`kimi-k31-pro`) is the only reviewed model contract in v1.
@@ -21,6 +22,11 @@ Accuracy and stress suites retain their own scoring.
 The K3.1 catalog has **144 endpoint cases**. Default `smoke` is **9 cases
 / 13 HTTP requests**. `--select all` plans **183 requests**. 54 cases are `opt_in`
 and additionally need `--allow-opt-in`.
+
+Use `kimi-harness plan --select group:thinking --format summary` to preview the
+reviewed ten-row selection. The [contract groups](docs/model-contracts.md#test-groups)
+also cover engineering, sampling, streaming, tools, structured output, usage,
+multimodal inputs, regression and smoke checks.
 
 The [thinking checks](knowledge/reasoning/README.md) cover the official
 `thinking` object, the `reasoning_effort` fallback, disabled-mode accounting
@@ -69,11 +75,14 @@ kimi-harness plan --select item:工程验收24 --format summary
 kimi-harness items entry --item 精度验收-toolcall_thinking_effort-max --service-access "$ACCESS"   # prints, never runs
 ```
 
-`plan --filter` accepts `item:` too, so rows compose with tags and components.
+`plan --filter` also accepts `item:` and `group:` so rows compose with tags and components.
 A row is `wired` (a case can fail it), `partial` (some of it is exercised), or
 `gap` (no wire case exercises it). Read `items validate` for all mandatory
-gaps and partial rows. The wire gate in `gate_summary.items` covers mandatory
-rows with witnesses and lists external results separately.
+gaps and partial rows. The wire gate in `gate_summary.items` covers all mandatory
+wire rows with witnesses and lists external results separately.
+Read `summary.requested`, `summary.touched` and `summary.registry` to distinguish
+requested rows, rows sharing the selected cases and the full wire catalog.
+`summary.problems` maps each failure code to its units and affected rows.
 
 For the ten [K3.1 thinking rows](docs/thinking-verification.md), replay a
 saved run with `kimi-harness items verify-thinking --run-dir "$RUN"`.
@@ -139,7 +148,7 @@ different contract than the one the sheet certifies. `--reruns 3` likewise
 decides whether a single sampled miss counts as a failure. Passing different
 flags is not a faster run of the same test.
 
-The report has four fields that matter: `counts` is what pytest printed,
+Check the tally fields together. `counts` is what pytest printed,
 `collected` is what that adds up to, `official` is the sheet's number, and
 `match` is whether they agree. `match` is only computed when `comparable` is
 true — that is, when this checkout collects the same number of tests the sheet
@@ -161,12 +170,11 @@ that measures the checkout, not the deployment. `suite run` looks for LFS
 pointer files and refuses with `official_suite_lfs_unfetched` instead of
 reporting that number.
 
-Every report also carries `revision`, the checkout commit. Read a count next to
-it or not at all: the vendor adds cases between revisions, and some of what
-collects is offline mock assertion rather than endpoint traffic. At `2839935`
-the four suites collect 122 / 220 / 19 / 548 against a sheet that says
-120 / 75 / 19 / 490 — so `match: false` on a count is not by itself a service
-finding.
+For official evidence, inspect `provenance`. A matched tally requires the
+contract's full verifier Git revision, clean checkout, materialized data,
+bound target and reviewed command to produce a pass. A matching count from
+an unverified checkout or altered selection remains incomplete. A real
+test failure remains visible. Use `--endpoint-only` for diagnostic counts.
 
 `精度验收-k3-features` – `精度验收-tool-call-json-schema` carry `method: KVV:<suite>`, so `items entry` resolves them
 to a `suite run` command. The other precision rows are benchmarks this harness
@@ -208,6 +216,8 @@ official invocation.
 |---|---|---|
 | `--version` | Print the installed harness version | None |
 | `contracts` | List model keys, releases, contract digests, protocols and bindings | None |
+| `gateway import` | Normalize a redacted Fusion export against archived v1 receipts | None |
+| `report` | Review a saved run in JSON or Markdown, with optional gateway evidence | None |
 | `plan` | Select cases, inspect requirements and budgets, freeze a target | None |
 | `lint` | Validate all cases or exact files/ids with source locations | None |
 | `doctor` | Verify local configuration, credential env and saved plan | None |
@@ -236,11 +246,14 @@ kimi-harness run --plan "$PLAN" --service-access "$ACCESS" --execute > "$REPORT"
 
 `$ACCESS`, `$PLAN` and `$REPORT` are caller-chosen paths. Use JSON plans for
 execution; unbound plans are discovery-only. `run --plan` forbids model/select/
-repeat/timeout overrides; its request ceiling may only be lowered. Changed code,
+repeat/timeout overrides. Request and output ceilings can only be tightened.
+`--max-output-tokens` bounds the aggregate planned cost across candidates
+and repetitions. See `output_budget.default_cases` for probes that depend
+on the server's default. Their planned costs are estimates. Changed code,
 fixtures, profiles, wire configuration or public target identity need a new plan.
 Plan hashes detect drift, not authorization or live-backend identity.
 
-Selectors accept ids, capability paths, globs, `tag:`, `component:`, `role:` and
+Selectors accept ids, capability paths, globs, `item:`, `group:`, `tag:`, `component:`, `role:` and
 `stage:`. Multiple `--select` values form a **union**; plan's `--filter` values
 are AND refinements, and `--exclude` subtracts matches. Unknown selectors return
 suggestions, never auto-select. Endpoint commands default to `smoke`; `all` is
@@ -270,7 +283,7 @@ Credentials, doctor success and `--execute` are not permission to send traffic.
 Each run writes public plan/access metadata, `report.json`, `report.md`, and
 redacted per-request evidence under `NVST_RESULTS_ROOT` (default ignored `runs/`).
 Default stdout is one versioned JSON document, including errors. `--help`,
-`--version` and `plan --format summary` are human views. Exit 0 means ready/passed, 1 failed,
+`--version`, `report --format markdown` and `plan --format summary` are human views. Exit 0 means ready/passed, 1 failed,
 2 blocked/invalid/incomplete/observed. Interpret `kind`, `status` and stable
 problem codes, not prose. Full schemas, stop rules and evidence semantics are in
 the [agent protocol](docs/agent-use.md).
@@ -296,8 +309,22 @@ require an explicit `--repeat`; the new plan records the baseline and any repeat
 change for review. Compare checks each mode/step/repeat, so a fix cannot conceal
 a new regression. Default scope is all cases; explicit `--scope candidate`
 compares retested cases and lists the rest as `not_retested`, not passed.
-Changed specifications or unit coverage remain not comparable. No comparison
-status is candidate acceptance.
+Changed specifications or unit coverage remain incomparable. Read
+`candidate_status` alongside the regression result. An unchanged failure
+is still a failure. Missing unit evidence prevents a fix claim. A verified
+suite regression counts even when the endpoint checks did not change.
+A service stop blocks `--failed-from` until a fresh scope is chosen.
+
+### Inspect a run without sending requests
+
+```bash
+kimi-harness report --run-dir "$RUN" --format markdown
+kimi-harness gateway import --run-dir "$RUN" --fusion "$EXTRACT" --out "$GATEWAY"
+kimi-harness report --run-dir "$RUN" --gateway-evidence "$GATEWAY"
+```
+
+See [gateway evidence](docs/gateway-evidence.md) for the redacted extract
+format, attempt numbering and optional cluster checks.
 
 ## Documentation and development
 

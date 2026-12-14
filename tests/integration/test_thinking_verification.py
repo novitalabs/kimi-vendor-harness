@@ -226,3 +226,92 @@ def test_cannot_use_unbound_or_corrupt_evidence(replay, fault):
     elif fault == "claim-only":
         data["source"] = "parser_kwargs"
     assert invoke(data, code=2)["error"]["code"] == "thinking_evidence_invalid"
+
+
+def test_offline_gateway_projection_matches_reordered_attempts_and_preserves_wire(replay, tmp_path, capsys):
+    from novita_self_test.gateway import correlate
+    from novita_self_test.config import ConfigError
+    from novita_self_test.saved_run import read_run
+
+    invoke, run, _ = replay
+    saved = read_run(run)
+    original = (run / "report.json").read_bytes()
+    focus = invoke(code=2)
+    (tmp_path / "thinking.json").write_text(json.dumps(focus))
+    records = []
+    for receipt in saved.receipts:
+        trace = receipt.headers["x-trace-id"]
+        row = {"ordinal": receipt.ordinal, "trace_id": trace, "client_status": receipt.status,
+               "upstream_status": receipt.status, "attempt": 1, "inference_cluster_id": "fixture",
+               "input_tokens": receipt.usage.get("prompt_tokens"), "extra": "not-for-export"}
+        if receipt.ordinal == 1:
+            records.append({**row, "client_status": None, "upstream_status": 503})
+            row["attempt"] = 2
+        if receipt.ordinal == 2:
+            row.update(attempt=0, upstream_status=None)
+            row.pop("inference_cluster_id")
+        records.append(row)
+    raw, normalized = tmp_path / "raw.json", tmp_path / "gateway.json"
+    raw.write_text(json.dumps({"records": records[::-1],
+                               "error_rewrites": [{"trace_id": records[1]["trace_id"], "original": "private text"}]}))
+    args = ["gateway", "import", "--run-dir", str(run), "--fusion", str(raw), "--out", str(normalized)]
+    assert main(args) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data == json.loads(normalized.read_bytes())
+    assert data["endpoint_requests"] == 0 and "private text" not in normalized.read_text()
+    assert "not-for-export" not in normalized.read_text()
+    assert [r["attempt"] for r in data["records"][:3]] == [1, 2, 0]
+    view = ["report", "--run-dir", str(run), "--gateway-evidence", str(normalized),
+            "--thinking-verification", str(tmp_path / "thinking.json"), "--expect-cluster", "fixture"]
+    assert main(view) == 2
+    reviewed = json.loads(capsys.readouterr().out)
+    assert reviewed["kind"] == "run_review" and reviewed["endpoint_requests"] == 0
+    assert reviewed["wire_status"] == "observed" and reviewed["status"] == "incomplete"
+    assert reviewed["thinking"]["missing_requests"] == 28
+    assert [len(reviewed["summary"][k]["mandatory"]) for k in ("requested", "touched", "registry")] == [9, 12, 36]
+    gw = reviewed["gateway"]
+    assert (gw["matched"], gw["upstream_traces"], gw["upstream_attempts"]) == (39, 38, 39)
+    assert gw["requests"][0]["error_rewritten"]
+    assert main(view + ["--format", "markdown"]) == 2
+    assert "Upstream traces 38" in capsys.readouterr().out
+    assert main(args) == 2  # An existing output cannot be silently replaced.
+    assert json.loads(capsys.readouterr().out)["kind"] == "error"
+    assert (run / "report.json").read_bytes() == original
+
+    for mutate in (
+        lambda d: d.update(report_sha256="0"*64),
+        lambda d: d.update(plan_sha256="0"*64),
+        lambda d: d["records"].append(d["records"][0]),
+        lambda d: d["records"][0].update(attempt=4),
+        lambda d: d["records"][0].update(trace_id="unrelated"),
+        lambda d: d["records"][0].update(request_sha256="0"*64),
+        lambda d: d["records"][0].update(cluster="unexpected"),
+        lambda d: d["records"][0].pop("cluster"),
+        lambda d: d["records"][0].update(client_status=200),
+        lambda d: d["records"][1].update(client_status=412),
+        lambda d: d["records"][1].update(input_tokens=999999),
+        lambda d: d["records"][2].update(upstream_status=400),
+        lambda d: d["records"][0].update(raw_body="forbidden"),
+    ):
+        forged = copy.deepcopy(data)
+        mutate(forged)
+        with pytest.raises(ConfigError):
+            correlate(saved, forged, expected_cluster="fixture")
+    data["records"].pop()
+    data["status"] = "incomplete"
+    assert correlate(saved, data)["missing"] == [39]
+
+
+def test_saved_run_rejects_removed_receipt_and_wrong_join(replay, tmp_path, capsys):
+    _, run, _ = replay
+    raw = tmp_path / "gateway.json"
+    raw.write_text('{"records":[{"trace_id":"foreign","attempt":0}]}')
+    assert main(["gateway", "import", "--run-dir", str(run), "--fusion", str(raw)]) == 2
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "run_evidence_invalid"
+    p = run / "report.json"
+    report = json.loads(p.read_bytes())
+    report["results"].pop()
+    p.write_text(json.dumps(report))
+    assert main(["report", "--run-dir", str(run)]) == 2
+    error = json.loads(capsys.readouterr().out)
+    assert error["endpoint_requests"] == 0 and error["error"]["code"] == "run_evidence_invalid"

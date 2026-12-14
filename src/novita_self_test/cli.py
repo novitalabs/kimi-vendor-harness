@@ -11,7 +11,7 @@ from .case_catalog import catalog_view, lint_cases, load_cases
 from .config import ConfigError, ServiceAccess, canonical_hash, redact, safe_path, workspace_root
 from .contracts import SCHEMA_VERSION, error_result, exit_code, issue, json_text, validate_contract
 from .parser_conformance import run_adapter, validate_vectors
-from .execution_plan import create_plan, load_plan, verify_plan
+from .execution_plan import check_output_budget, create_plan, load_plan, verify_plan
 from .renderer_conformance import run as run_renderer
 from .suite import (DEFAULT_TIMEOUT as DEFAULT_SUITE_TIMEOUT, load_suite_report,
                     run_suite, suite_rows)
@@ -19,7 +19,10 @@ from .component import describe as describe_components, run as run_component
 from .item_entry import render_entry
 from .requirements import validate_report as validate_requirements
 from .thinking_verification import verify_thinking
-from .model_contract import DEFAULT_MODEL, catalog as contract_catalog, check_key, identity, load_profile
+from .gateway import TRACE_HEADERS, import_fusion
+from .saved_run import read_run
+from .run_review import review, markdown
+from .model_contract import DEFAULT_MODEL, catalog as contract_catalog, check_key, contract_reads, identity, load_profile
 from .report_comparison import compare, load_report, failed_ids
 
 
@@ -40,7 +43,7 @@ def parser() -> argparse.ArgumentParser:
     commands.add_parser("contracts", help="list registered model contracts and their bindings (offline)")
     plan = commands.add_parser("plan", help="inspect cases and request budgets (no traffic)")
     plan.add_argument("--model", help="model contract key. Defaults to the target or " + DEFAULT_MODEL)
-    plan.add_argument("--select", action="append", help="union of ids, paths, globs or tag:/component:/role:/stage: selectors")
+    plan.add_argument("--select", action="append", help="union of ids, paths, globs or group:/item:/tag:/component:/role:/stage: selectors")
     plan.add_argument("--filter", action="append", help="AND refinement of the selected union")
     plan.add_argument("--exclude", action="append", help="subtract matching cases")
     plan.add_argument("--failed-from", type=Path, help="replan whole failed/inconclusive/not-run scenarios from a previous report; no automatic execution")
@@ -75,6 +78,10 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("--allow-opt-in", action="store_true", help="also acknowledge explicitly tagged opt-in/long-history cases")
     run.add_argument("--suite-report", action="append", type=Path, default=[],
                      help="relay a saved official suite report into the item rollup (repeatable)")
+
+    for command in (plan, doctor, run):
+        command.add_argument("--max-output-tokens", type=int,
+                             help="ceiling on planned output across candidates, steps and repeats")
 
     items = commands.add_parser("items", help="official acceptance item registries; zero traffic")
     items_sub = items.add_subparsers(dest="items_command", required=True)
@@ -137,6 +144,19 @@ def parser() -> argparse.ArgumentParser:
         if action == "run":
             entry.add_argument("--adapter", required=True)
             entry.add_argument("--timeout", type=float, default=30)
+    gateway = commands.add_parser("gateway", help="import gateway evidence without network access")
+    ingest = gateway.add_subparsers(dest="gateway_command", required=True).add_parser("import")
+    ingest.add_argument("--run-dir", required=True, type=Path)
+    ingest.add_argument("--fusion", type=Path, required=True, help="redacted Fusion attempt export")
+    ingest.add_argument("--trace-header", choices=TRACE_HEADERS, default="x-trace-id")
+    report = commands.add_parser("report", help="summarize receipt-bound v1 evidence offline")
+    report.add_argument("--run-dir", required=True, type=Path)
+    report.add_argument("--gateway-evidence", type=Path, help="normalized gateway_evidence JSON")
+    report.add_argument("--thinking-verification", type=Path, help="saved thinking_verification JSON")
+    report.add_argument("--expect-cluster", help="check each forwarded attempt against this cluster")
+    report.add_argument("--format", choices=("json", "markdown"), default="json")
+    for command in (ingest, report):
+        command.add_argument("--out", type=Path, help="also write a new file, never replace saved evidence")
     comparison = commands.add_parser("compare", help="compare two endpoint reports offline without sending requests")
     comparison.add_argument("--baseline", required=True, type=Path)
     comparison.add_argument("--candidate", required=True, type=Path)
@@ -158,6 +178,7 @@ def _saved_plan(args, service: ServiceAccess) -> dict:
         raise ConfigError("plan_override_invalid", "--plan cannot be combined with model/select/repeat/timeout overrides")
     plan = load_plan(args.plan)
     verify_plan(plan, service)
+    check_output_budget(plan, args.max_output_tokens)
     if args.max_requests is not None and args.max_requests > plan["execution"]["max_requests"]:
         raise ConfigError("plan_override_invalid", "request ceiling cannot exceed the reviewed plan")
     return plan
@@ -199,6 +220,14 @@ def _summary(plan: dict) -> str:
              "Target-bound executable plan." if plan["executable"] else "Not executable: bind a target and resolve unknown requirements.",
              f"Request ceiling: {plan['execution']['max_requests']}; opt-in cases: {len(plan['opt_in_cases'])}",
              "No endpoint traffic generated.", ""]
+    budget = plan["output_budget"]
+    lines.append(f"Output budget: {budget['explicit_tokens']} explicit + {budget['default_tokens']} estimated from defaults")
+    ceiling = plan["execution"].get("max_output_tokens")
+    lines.append(f"Output ceiling: {ceiling if ceiling is not None else 'unspecified'}")
+    if names := plan["selection"]["requested_items"]:
+        lines.append(f"Requested requirements ({len(names)}): " + ", ".join(names))
+    if budget["default_cases"]:
+        lines.append("Server default, no explicit output limit: " + ", ".join(budget["default_cases"]))
     if plan["retest"]:
         lines.append(f"Retest baseline repeat: {plan['retest']['baseline_repeat']}; repeat changed: {plan['retest']['repeat_changed']}")
         lines.append(plan["retest"]["warning"])
@@ -214,6 +243,7 @@ def _summary(plan: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+@contract_reads()
 def main(argv: Sequence[str] | None = None) -> int:
     command, secret, execution_started = "cli", "", False
     try:
@@ -237,6 +267,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             output = run_renderer(args.vectors, getattr(args, "adapter", None), getattr(args, "timeout", 30))
             output["contract"] = identity(args.model)
             validate_contract(output, "renderer-report.schema.json")
+        elif args.command in {"gateway", "report"}:
+            run = read_run(args.run_dir)
+            if args.command == "gateway":
+                output = import_fusion(run, args.fusion, args.trace_header)
+                text = json_text(output)
+            else:
+                output = review(run, args.gateway_evidence, args.thinking_verification, args.expect_cluster)
+                text = markdown(output) if args.format == "markdown" else json_text(output)
+            if args.out:
+                with args.out.open("x", encoding="utf-8") as destination:
+                    destination.write(text)
+            print(text, end="")
+            return exit_code(output)
         elif args.command == "compare":
             output = compare(load_report(args.baseline), load_report(args.candidate), scope=args.scope)
             validate_contract(output, "comparison.schema.json")
@@ -295,6 +338,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if args.repeat is None:
                     raise ConfigError("retest_repeat_required", "review baseline repeat and supply --repeat explicitly; no plan generated",
                                       expected={"baseline_repeat": previous["repeat"]}, path=["repeat"])
+                if previous.get("stop_reason") or previous["status"] in {"service_invalid", "execution_invalid"}:
+                    raise ConfigError("retest_service_stopped", "resolve the service or execution stop before selecting a new plan",
+                                      actual={"stop_reason": previous.get("stop_reason"),
+                                              "failed": sorted({u["id"] for u in previous["results"] if u["status"] == "failed"}),
+                                              "not_run": sorted({u["id"] for u in previous["results"] if u["status"] == "not_run"})})
                 args.select = failed_ids(previous)
                 if not args.select:
                     raise ConfigError("retest_empty", "report has no failed/inconclusive/not-run scenarios; no plan generated")
@@ -306,7 +354,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                           "baseline_units": sum(row["id"] in args.select for row in previous["results"]),
                           "warning": "New plan, not permission or retry. Review remaining budget. Different repeat/spec/coverage is not comparable; use compare --scope candidate only for explicit subset retests."}
             plan = create_plan(model=model, selectors=args.select, filters=args.filter, excludes=args.exclude, repeat=args.repeat if args.repeat is not None else 1,
-                               service=service, max_requests=args.max_requests, timeout=args.timeout, retest=retest)
+                               service=service, max_requests=args.max_requests, max_output_tokens=args.max_output_tokens,
+                               timeout=args.timeout, retest=retest)
             if args.format == "catalog":
                 output = catalog_view(plan)
                 validate_contract(output, "catalog.schema.json")
@@ -331,13 +380,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 plan = _saved_plan(args, access)
             else:
                 plan = create_plan(model=_selected_model(args.model, access), selectors=args.select,
+                                   max_output_tokens=args.max_output_tokens,
                                    repeat=args.repeat if args.repeat is not None else 1,
                                    service=access, max_requests=args.max_requests if args.max_requests is not None else 32,
                                    timeout=args.timeout if args.timeout is not None else 120)
             ceiling = args.max_requests if args.max_requests is not None else plan["execution"]["max_requests"]
             execution_started = True
             supplied = [load_suite_report(path) for path in args.suite_report]
-            output = run_plan(plan, access, max_requests=ceiling,
+            output = run_plan(plan, access, max_requests=ceiling, max_output_tokens=args.max_output_tokens,
                               timeout=plan["execution"]["timeout_seconds"],
                               allow_opt_in=args.allow_opt_in, suite_reports=supplied)
         elif args.command == "doctor":
@@ -352,6 +402,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             else:
                 access = ServiceAccess.load(args.service_access) if args.service_access else None
                 plan = create_plan(model=_selected_model(args.model, access), selectors=args.select, service=access,
+                                   max_output_tokens=args.max_output_tokens,
                                    max_requests=args.max_requests if args.max_requests is not None else 32)
                 if access:
                     secret = access.credential()
@@ -367,6 +418,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 problems.append(issue("request_budget_exceeds_ceiling", "plan exceeds request ceiling", expected=ceiling, actual=plan["request_budget"]))
             output = {"schema_version": SCHEMA_VERSION, "kind": "doctor", "status": "blocked" if problems else "passed", "model": plan["model"],
                       "case_count": len(plan["cases"]), "planned_requests": plan["request_budget"], "max_requests": ceiling,
+                      "max_output_tokens_budget": plan["max_output_tokens_budget"],
+                      "max_output_tokens": (args.max_output_tokens if args.max_output_tokens is not None
+                                            else plan["execution"].get("max_output_tokens")),
+                      "output_budget": plan["output_budget"],
                       "unsupported": unsupported, "problems": problems, "endpoint_probe": False,
                       "access_checked": args.service_access is not None, "plan_sha256": plan["plan_sha256"]}
             validate_contract(output, "doctor.schema.json")

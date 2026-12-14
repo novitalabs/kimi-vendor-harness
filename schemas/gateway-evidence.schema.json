@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "gateway-evidence.schema.json",
+  "type": "object", "additionalProperties": false,
+  "required": ["schema_version", "kind", "source", "status", "endpoint_requests", "trace_header", "plan_sha256", "report_sha256", "records"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "kind": {"const": "gateway_evidence"},
+    "source": {"$ref":"#/$defs/id"},
+    "status": {"enum":["ready","incomplete"]},
+    "endpoint_requests": {"const":0},
+    "trace_header": {"enum":["x-trace-id","x-request-id","x-msh-trace-id","x-moongate-request-id"]},
+    "plan_sha256": {"$ref":"#/$defs/hash"},
+    "report_sha256": {"$ref":"#/$defs/hash"},
+    "source_sha256": {"$ref":"#/$defs/hash"},
+    "records": {"type":"array","items":{"$ref":"#/$defs/attempt"}}
+  },
+  "$defs": {
+    "hash": {"type":"string","pattern":"^[a-f0-9]{64}$"},
+    "id": {"type":"string","pattern":"^[a-zA-Z0-9][a-zA-Z0-9./_:@+-]{0,255}$"},
+    "status": {"type":["integer","null"],"minimum":100,"maximum":599},
+    "tokens": {"type":["integer","null"],"minimum":0},
+    "attempt": {
+      "type":"object","additionalProperties":false,
+      "required":["trace_id","request_sha256","attempt","client_status","upstream_status"],
+      "properties":{
+        "trace_id":{"$ref":"#/$defs/id"},
+        "request_sha256":{"$ref":"#/$defs/hash"},
+        "attempt":{"type":"integer","minimum":0},
+        "client_status":{"$ref":"#/$defs/status"},
+        "upstream_status":{"$ref":"#/$defs/status"},
+        "upstream_request_id":{"$ref":"#/$defs/id"},
+        "upstream_completion_id":{"$ref":"#/$defs/id"},
+        "provider":{"$ref":"#/$defs/id"},
+        "cluster":{"$ref":"#/$defs/id"},
+        "upstream_model":{"$ref":"#/$defs/id"},
+        "version":{"$ref":"#/$defs/id"},
+        "input_tokens":{"$ref":"#/$defs/tokens"},
+        "output_tokens":{"$ref":"#/$defs/tokens"},
+        "reasoning_tokens":{"$ref":"#/$defs/tokens"},
+        "upstream_reasoning_effort":{"$ref":"#/$defs/id"},
+        "request_body_keys":{"type":"array","uniqueItems":true,"items":{"$ref":"#/$defs/id"}},
+        "error_rewritten":{"type":"boolean"}
+      }
+    }
+  }
+}

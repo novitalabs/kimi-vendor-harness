@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .config import ConfigError, canonical_hash, strict_json
 from .contracts import SCHEMA_VERSION, validate_contract
-from .item_rollup import case_status
+from .item_rollup import case_status, item_verdict
 
 
 def scenario_identity(case: dict, plan: dict) -> str:
@@ -22,6 +22,47 @@ def scenario_identity(case: dict, plan: dict) -> str:
                     token_parameter=plan.get("execution", {}).get("token_parameter"),
                     think_mode=(plan.get("target") or {}).get("think_mode"), producer=plan.get("producer"))
     return canonical_hash(contract)
+
+
+def scenario_bindings(plan: dict, prepared: list) -> dict[str, dict[str, str]]:
+    """Bind compiled templates (without the route alias), assertions and evaluator separately."""
+    if not plan.get("producer", {}).get("evaluation_sha256"):
+        return {}
+    requests, assertions = {}, {}
+    for unit in prepared:
+        key = unit.case["id"]
+        coord = (unit.repeat, unit.group, unit.step_index, unit.mode)
+        body = {k: v for k, v in unit.request.items() if k != "model"}
+        requests.setdefault(key, []).append((coord, canonical_hash(body), unit.step.get("continue_from")))
+        assertions.setdefault(key, []).append((coord, canonical_hash(unit.expect)))
+    specification = {**plan, "producer": None}
+    return {case["id"]: {"specification": scenario_identity(case, specification),
+                         "requests": canonical_hash(requests.get(case["id"], [])),
+                         "assertions": canonical_hash(assertions.get(case["id"], [])),
+                         "evaluation": plan["producer"]["evaluation_sha256"]} for case in plan["cases"]}
+
+
+def _scenario_difference(a: dict, b: dict, key: str) -> str | None:
+    left = a.get("scenario_inputs", {}).get(key)
+    right = b.get("scenario_inputs", {}).get(key)
+    if (left is not None or right is not None
+            or "scenario_inputs" in a or "scenario_inputs" in b
+            or any((r.get("producer") or {}).get("evaluation_sha256") for r in (a, b))):
+        if not left or not right:
+            return "missing_semantic_identity"
+        for report, parts in ((a, left), (b, right)):
+            if (canonical_hash(parts) != report.get("scenario_sha256", {}).get(key)
+                    or parts["evaluation"] != report.get("producer", {}).get("evaluation_sha256")):
+                return "inconsistent_semantic_identity"
+        for section in ("requests", "assertions", "specification", "evaluation"):
+            if left[section] != right[section]:
+                return section + "_changed"
+        return None
+    # Strict legacy fallback. Never infer equivalence from a matching test name.
+    digest = a.get("scenario_sha256", {}).get(key)
+    if not digest or b.get("scenario_sha256", {}).get(key) != digest:
+        return "scenario_changed"
+    return None
 
 
 def load_report(path: Path) -> dict:
@@ -149,16 +190,32 @@ def _index(report: dict) -> tuple[dict, set[str]]:
     for row in report["results"]:
         groups.setdefault(row["id"], []).append(row)
     invalid = set()
+    planned = sum(u["status"] not in {"unsupported", "contract_unknown"} for u in report["results"])
+    sent = planned - sum(u["status"] == "not_run" for u in report["results"])
+    if planned != report.get("planned_requests", planned) or sent != report.get("actual_requests", sent):
+        invalid.update(groups)
     for key, rows in groups.items():
         if (len({unit_key(r) for r in rows}) != len(rows)
                 or any(any(type(r.get(k)) is not int or r[k] < 0 for k in ("repeat", "group", "step"))
                        or r.get("mode") not in {"stream", "nonstream"} for r in rows)):
+            invalid.add(key)
+        if report.get("schema_version") == 1 and any(
+            r["status"] in {"passed", "observed", "failed", "inconclusive"}
+            and (not r.get("evidence_sha256") or not r.get("evidence")) for r in rows
+        ):
             invalid.add(key)
         if "repeat" in report and (len(rows) < report["repeat"]
                                    or {r.get("repeat") for r in rows} != set(range(report["repeat"]))):
             invalid.add(key)
     # Compare the saved rollup to the actual units. A stale summary cannot certify a repair.
     for item in report.get("items", []):
+        if item.get("entry") == "wire" and report.get("schema_version") == 1:
+            selected = [w["case"] for w in item["witnesses"]]
+            declared = selected + item["missing_witnesses"]
+            derived = item_verdict({**item, "witnesses": declared}, groups, set(groups))
+            if (derived["verdict"] != item["verdict"] or len(set(declared)) != len(declared)
+                    or derived["missing_witnesses"] != item["missing_witnesses"]):
+                invalid.update(declared)
         for w in item.get("witnesses", []):
             key = w["case"]
             rows = groups.get(key, [])
@@ -185,9 +242,8 @@ def _changes(baseline: dict, candidate: dict, scope: str) -> list[dict]:
             reason = "missing_results"
         elif key in invalid_left or key in invalid_right or indexed_a.keys() != indexed_b.keys():
             reason = "unit_mismatch"
-        elif (not baseline.get("scenario_sha256", {}).get(key)
-              or baseline["scenario_sha256"][key] != candidate.get("scenario_sha256", {}).get(key)):
-            reason = "scenario_changed"
+        else:
+            reason = _scenario_difference(baseline, candidate, key)
         units = []
         if reason is None:
             for coord in sorted(indexed_a):
@@ -226,6 +282,7 @@ def compare(baseline: dict, candidate: dict, *, scope: str = "all") -> dict:
     omitted = sorted({r["id"] for r in baseline["results"]} - {r["id"] for r in candidate["results"]})
     return {"schema_version": SCHEMA_VERSION, "kind": "report_comparison", "status": status, "endpoint_requests": 0,
             "baseline_run": baseline["run_dir"], "candidate_run": candidate["run_dir"], "changes": changes,
+            "baseline_producer": baseline.get("producer"), "candidate_producer": candidate.get("producer"),
             "baseline_status": baseline.get("status"), "candidate_status": candidate.get("status"),
             "summary": {"cases": dict(Counter(x["transition"] for x in changes)),
                         "items": dict(Counter(x["transition"] for x in items)),

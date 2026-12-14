@@ -16,6 +16,7 @@ describe the deployment. Never pick a contract by guessing from an alias.
 | Did thinking settings actually reach the model? | [Match recorded observations to the saved run](thinking-verification.md) | None |
 | Can I reproduce a wire failure? | [Freeze a plan](#freeze-a-plan), then [run it](#run-a-reviewed-plan) | Only the run sends requests |
 | Which vendor suite owns this row? | [External entries and KVV](#external-entries-and-kvv) | Preview is local. Executing a suite has its own cost |
+| Which gateway attempts correspond to this run? | [Import a redacted export and review the run](gateway-evidence.md) | None |
 | Did the result change? | [Compare and retest](#compare-and-retest) | Comparison and planning are local |
 
 ## Find the row
@@ -25,6 +26,7 @@ kimi-harness contracts
 kimi-harness items validate --model kimi-k31-pro
 kimi-harness plan --format items
 kimi-harness plan --select item:工程验收24 --format summary
+kimi-harness plan --select group:thinking --max-requests 39 --max-output-tokens 32967 --format summary
 kimi-harness plan --select stage:assemble --filter item:工程验收26 --format catalog
 kimi-harness plan --select role:gate --filter component:tool_parser --format catalog
 kimi-harness lint
@@ -54,7 +56,9 @@ inspect `assemble`. The fourth command returns `共享-assemble-03` and
 `共享-assemble-05`. A null row stage has no page. `component:` searches
 `likely_components` hints. See the [case taxonomy](capability-taxonomy.md).
 
-Multiple `--select` flags form a union. Each `--filter` narrows that union.
+Use `group:` for the [contract's named selections](model-contracts.md#test-groups).
+One group expands to a union. A group used as a filter matches any of its
+members. Multiple `--select` flags form a union. Each `--filter` narrows that union.
 An item filter accepts any witness of its matching rows. Separate filters
 must all match. `--exclude` subtracts matches. Exact IDs, capability paths
 (including descendants), quoted globs, `tag:` and `role:` also work.
@@ -135,6 +139,14 @@ for discovery. Review `plan_sha256`, `target`, `model`, case IDs, `repeat`,
 `missing_requirements` before proceeding. Unknown contracts block execution.
 Doctor flags unsupported cases. A run that skips them yields incomplete evidence.
 
+The optional `--max-output-tokens` ceiling applies at planning, doctor and
+execution. It counts each requested candidate and repetition. Inspect
+`output_budget.explicit_tokens` and `output_budget.default_tokens`. The latter
+depends on the contract's server default and cannot force a hard wire limit.
+If an execution must be strictly bounded, exclude `output_budget.default_cases`
+and review the revised coverage. Frozen limits can only be lowered, and the
+whole selection must still fit. Rejection occurs before endpoint calls.
+
 The execution token field is the default. An individual step may omit it
 or pin a specific alias. The official preserve fixture always sends
 `max_tokens=10240`, including when the default is `max_completion_tokens`.
@@ -186,6 +198,13 @@ Start with `plan_sha256`, `target`, `engine`, `actual_requests`,
 under `run_dir` for the redacted request, response and oracle. Hashes refer
 to requests before redaction. `request_sent: false` marks an unsent unit,
 including a turn skipped after `scenario_dependency_invalid`.
+
+Read `summary.requested` for selected requirement IDs, `summary.touched` for all
+rows sharing the selected cases, and `summary.registry` for all wire rows with
+registered cases. Each includes a mandatory subset. `summary.uncovered` lists
+mandatory wire gaps. `summary.problems` links a code to its affected units and
+items. The ordinal is one-based in the result list. For service stops, see
+`summary.retest` for failed, inconclusive and unexecuted cases separately.
 
 Use `items[].verdict` for each row. Read its `reason`, `witnesses`,
 `missing_witnesses`, `codes` and `stage`. A failed witness fails the row.
@@ -284,7 +303,19 @@ Preserve the original report alongside `official_suites` and `items[]`.
 | Official pytest failure, even with a different total | `failed` |
 | Same total with a different pass/skip tally | `failed` |
 | Different total alone (`official_suite_not_comparable`, `match: null`) | `partial` |
-| Successful official invocation with comparable, matching counts | `passed` |
+| Matched counts without a verified checkout and invocation | `partial` or `blocked` |
+| Verified official invocation with comparable, matching counts | `passed` |
+
+The contract's `suite_source` selects the executable checkout pin.
+`provenance` records the full expected revision, Git cleanliness, LFS
+pointer check, command and target checks. The data check covers files
+in the pinned checkout. It cannot attest to an external data service.
+KVV has no flag for arbitrary service headers. A target with custom headers
+cannot be verified by this launcher. Only verbosity, color and traceback flags can be added
+without invalidating the invocation. A matched tally with unverified
+identity returns `incomplete` and exits 2. Explicit failures stay visible.
+The relay rechecks the command, service and pin. Legacy reports without
+provenance cannot establish a pass.
 
 ## Compare and retest
 
@@ -297,6 +328,11 @@ kimi-harness compare --baseline "$BASELINE" --candidate "$CANDIDATE" --scope can
 ```
 
 Read `target_delta` for caller-declared build changes and missing pins.
+The top-level status describes regression. Check `candidate_status` and
+`baseline_status` for the original wire results. An observed request that
+starts failing a wire assertion and a verified external suite that regresses
+both yield exit 1. An observation cannot certify a fix. Missing, duplicate
+or inconsistent unit evidence cannot establish an item repair.
 Inspect `item_delta` alongside `changes[].units`. A regressed unit takes
 precedence over a fix. Unchanged failures can coexist with a successful
 comparison. Changed problem codes alone show changed evidence. A changed
@@ -315,7 +351,9 @@ kimi-harness doctor --plan "$RETEST_PLAN" --service-access "$NEW_ACCESS"
 
 `--failed-from` selects whole cases containing failed, inconclusive or
 unexecuted units. It requires explicit `--repeat` and excludes manual
-selection, filters and exclusions. Check `retest` for the baseline hash,
+selection, filters and exclusions. A service or execution stop blocks this path,
+including a 5xx during a negative probe. Resolve the stop and review a fresh
+selection. Check `retest` for the baseline hash,
 unit count and any repeat change. Review the new plan before any execution.
 
 ## Machine output
@@ -336,7 +374,7 @@ original identity of files created before this baseline. Always create a
 fresh plan before sending requests after an upgrade.
 
 Read one JSON document from stdout, including on CLI errors. `--help`, `--version` and
-`plan --format summary` are human views. Keep stderr separate. Exit 0 means
+`plan --format summary` and `report --format markdown` are human views. Keep stderr separate. Exit 0 means
 ready or passed, 1 means failed, and 2 covers blocked, invalid, incomplete or
 observed outcomes. Branch on `kind`, `schema_version`, `status` and stable
 problem codes. See [problem.schema.json](../schemas/problem.schema.json).
@@ -363,4 +401,6 @@ requires reconciliation before retry. Never assume zero cost.
 | `parser_validation` / `parser_report` | 1 | `parser-report.schema.json` |
 | `renderer_validation` / `renderer_report` | 1 | `renderer-report.schema.json` |
 | `report_comparison` | 1 | `comparison.schema.json` |
+| `gateway_evidence` | 1 | `gateway-evidence.schema.json` |
+| `run_review` | 1 | `run-review.schema.json` |
 | `error` | 1 | `error.schema.json` |

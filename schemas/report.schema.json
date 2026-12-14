@@ -5,6 +5,20 @@
   "if": {"not": {"required": ["contract"]}},
   "then": {"properties": {"items": {"maxItems": 0}, "official_suites": {"maxItems": 0}}},
   "properties": {
+    "summary": {"$ref":"run-summary.schema.json"},
+    "producer": {"$ref": "plan.schema.json#/properties/producer"},
+    "scenario_inputs": {
+      "type":"object","additionalProperties":{
+        "type":"object","additionalProperties":false,
+        "required":["specification","requests","assertions","evaluation"],
+        "properties":{
+          "specification":{"$ref":"plan.schema.json#/$defs/sha256"},
+          "requests":{"$ref":"plan.schema.json#/$defs/sha256"},
+          "assertions":{"$ref":"plan.schema.json#/$defs/sha256"},
+          "evaluation":{"$ref":"plan.schema.json#/$defs/sha256"}
+        }
+      }
+    },
     "contract": {"$ref": "contract.schema.json"},
     "schema_version": {
       "const": 1

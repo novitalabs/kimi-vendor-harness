@@ -320,14 +320,15 @@ def build_plan(cases: list[dict[str, Any]], *, model: str, repeat: int = 1,
     wire = profile["authority"]["stream_protocol"]
     protocol = resolve_protocol(wire) if wire else None
     entries = []
-    output_budget = 0
+    output_budget = default_tokens = 0
+    default_cases = []
     for original in cases:
         case = copy.deepcopy(original)
         if "file" in case and case["file"] not in profile["contract"]["case_files"]:
             raise ConfigError("case_invalid", f"{case['id']} does not belong to {model}", path=["file"])
         required = set(case.get("requires", [])) | {case["capability"].split("/", 1)[0]}
         efforts: set[str] = set()
-        candidates_per_round = 0
+        candidates_per_round = default_candidates = 0
         for _, _, _, mode, step in iter_case_steps(case, 1):
             request = read_request(step, root)
             validate_step(step, request, mode=mode)
@@ -340,7 +341,10 @@ def build_plan(cases: list[dict[str, Any]], *, model: str, repeat: int = 1,
             # n candidates share one HTTP call but can each consume the full
             # cap. Budget the success branch even if a 400 is also legal.
             n = request.get("n", 1)
-            candidates_per_round += n if type(n) is int and n > 0 else 1
+            count = n if type(n) is int and n > 0 else 1
+            candidates_per_round += count
+            if step.get("omit_token_parameter"):
+                default_candidates += count
             if mode == "stream":
                 required.add("streaming")
             # A rejection probe must still run when the malformed feature is not supported.
@@ -360,6 +364,9 @@ def build_plan(cases: list[dict[str, Any]], *, model: str, repeat: int = 1,
         missing, obligation = applicability(profile, required, efforts)
         if not missing:
             output_budget += candidates_per_round * repeat * case["max_output_tokens"]
+            if default_candidates:
+                default_cases.append(case["id"])
+                default_tokens += default_candidates * repeat * case["max_output_tokens"]
         case["required_features"] = sorted(required)
         case["obligation"] = obligation
         case.update(missing_requirements=sorted(set(missing)),
@@ -370,6 +377,8 @@ def build_plan(cases: list[dict[str, Any]], *, model: str, repeat: int = 1,
             "enabled_features": sorted(supported), "concurrency": 1, "retries": 0,
             "request_budget": sum(case["planned_requests"] for case in entries),
             "max_output_tokens_budget": output_budget,
+            "output_budget": {"explicit_tokens": output_budget - default_tokens, "default_tokens": default_tokens,
+                              "default_cases": default_cases},
             "profile_sha256": canonical_hash(profile), "cases": entries}
     if policy := profile["contract"].get("usage_policy"):
         plan["usage_policy"] = policy

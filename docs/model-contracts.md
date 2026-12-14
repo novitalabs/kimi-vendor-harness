@@ -14,6 +14,8 @@ without claiming support for another product.
 ```mermaid
 flowchart TB
     P["Model contract · profiles/&lt;key&gt;.yaml"] --> Q["Requirements and provenance"]
+    P --> G["Test groups"]
+    G --> B
     P --> C["Registered case files"]
     P --> W["Wire protocol"]
     Q --> B["Resolve witnesses and compile steps"]
@@ -34,12 +36,52 @@ flowchart TB
     R --> M
     I["Independent model-input observations"] --> M
     R --> D["Compare runs"]
+    E --> O1["Offline review"]
+    G1["Gateway attempts"] --> O1
+    R --> O1
+    M --> O1
 ```
 
 The component adapter and official suite are independent evidence sources.
 A component pass cannot certify an endpoint. The [thinking verifier](thinking-verification.md)
 retains the wire verdict and can issue a separate combined decision only for
 the declared group and correctly matched request observations.
+
+## Test groups
+
+`kimi-harness contracts` shows each profile's groups. A `group:` expands to
+the union of its selectors. Group members can use case selectors and `item:`
+selectors. Nested groups are rejected. Each filter intersects the previous
+selection with a whole union. Exclusions subtract cases. Groups are scoped
+to the selected model and never select an external suite.
+
+| K3.1 group | Purpose |
+|---|---|
+| `smoke`, `regression` | Basic wire checks and known regressions |
+| `thinking` | All ten `thinking_items`, including the tool stream and multi-candidate probe |
+| `sampling` | Limits, candidate count and sampling parameters |
+| `streaming-p0`, `streaming-p1` | The corresponding official stream rows |
+| `tool-calling`, `structured-output` | Tools, tool history, choice and response formats |
+| `usage`, `multimodal` | Usage reporting and media handling |
+| `engineering` | All engineering rows with available witnesses, including opt-in cases |
+
+The Kimi profile derives `group:thinking` from `thinking_items`. Keep a single
+definition. The plan's `selection` records the requested selectors and
+requirement IDs, even when filters narrow the set of witnesses.
+Rows without witnesses remain visible in the coverage report.
+
+### Output accounting
+
+`contract.usage_policy` specifies the expected default limit and the meaning
+of completion counts. The K3.1 default of 131072 is used only to estimate
+a request that intentionally omits its output limit. A short successful
+reply cannot verify the default. Engineering row 2 remains partial.
+
+For `pending_channel_prefix`, a length-limited reply with only reasoning,
+a reasoning counter equal to the requested limit, and a larger completion
+count leaves the actual generation length unproven. The runner records
+`generation_cap_unconfirmed` and keeps the original usage. Other over-limit
+counts still fail. Generic protocols use the strict generated-token policy.
 
 ## Identities
 

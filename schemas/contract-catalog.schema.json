@@ -21,6 +21,7 @@
           "case_files": {"$ref": "#/$defs/list"},
           "components": {"$ref": "#/$defs/list"},
           "suites": {"$ref": "#/$defs/list"},
+          "test_groups": {"type":"object","additionalProperties":{"$ref":"#/$defs/list"}},
           "thinking_items": {"$ref": "#/$defs/list"}
         }
       }

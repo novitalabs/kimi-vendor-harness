@@ -1,8 +1,11 @@
 """One reviewed model release selects its own resources and a built-in wire protocol."""
 from __future__ import annotations
 
+import copy
 import hashlib
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 import yaml
@@ -15,9 +18,29 @@ from .protocols import resolve_protocol
 DEFAULT_MODEL = "kimi-k31-pro"
 
 
+_yaml_cache: ContextVar[dict | None] = ContextVar("contract_yaml", default=None)
+
+
+@contextmanager
+def contract_reads():
+    """Reuse decoded YAML only within one command. Every read still checks current file bytes."""
+    token = _yaml_cache.set({})
+    try:
+        yield
+    finally:
+        _yaml_cache.reset(token)
+
+
 def read_yaml(path: Path) -> dict:
     try:
-        value = yaml.safe_load(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        cache = _yaml_cache.get()
+        if cache is None:
+            value = yaml.safe_load(text)
+        else:
+            if text not in cache:
+                cache[text] = yaml.safe_load(text)
+            value = copy.deepcopy(cache[text])
     except (OSError, yaml.YAMLError) as exc:
         raise ConfigError("configuration_invalid", f"cannot read {path}") from exc
     if not isinstance(value, dict):
@@ -55,6 +78,17 @@ def load_profile(model: str, root: Path | None = None) -> dict:
     return profile
 
 
+def contract_groups(profile: dict) -> dict[str, list[str]]:
+    """The verifier and selector share exactly one list of thinking rows."""
+    binding = profile["contract"]
+    groups = dict(binding.get("test_groups", {}))
+    if thinking := binding.get("thinking_items"):
+        if "thinking" in groups:
+            raise ConfigError("profile_invalid", "thinking_items already defines group:thinking")
+        groups["thinking"] = ["item:" + item for item in thinking]
+    return groups
+
+
 def definition_files(model: str, root: Path) -> list[str]:
     from .requirements import load_index
 
@@ -87,7 +121,7 @@ def catalog(root: Path | None = None) -> dict:
         binding = profile["contract"]
         rows.append({"contract": identity(model, root), "status": profile["status"],
                      "case_files": binding["case_files"], "components": sorted(binding["components"]),
-                     "suites": binding["suites"], "thinking_items": binding.get("thinking_items", [])})
+                     "suites": binding["suites"], "test_groups": contract_groups(profile), "thinking_items": binding.get("thinking_items", [])})
     return {"kind": "contract_catalog", "schema_version": SCHEMA_VERSION, "status": "ready", "endpoint_requests": 0,
             "default_model": DEFAULT_MODEL, "contracts": rows,
             "warning": "These are registered obligations. No deployment was contacted or certified."}

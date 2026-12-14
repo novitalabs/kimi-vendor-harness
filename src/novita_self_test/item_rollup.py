@@ -159,7 +159,7 @@ def item_summary(documents: list[dict], cases: list[dict], results: list[dict],
             "official_suites": [{"id": row["id"], "verdict": row["verdict"]}
                                 for row in mandatory
                                 if row["entry"] == "external" and row["verdict"] != "external"],
-            "scope": "Selected mandatory feature/operations items with a witness case only. "
+            "scope": "All mandatory wire rows with registered witnesses, including unselected rows. "
                      "External rows are judged by their own environment; when a vendor suite "
                      "report is supplied, its own result is relayed here and never re-derived.",
         },

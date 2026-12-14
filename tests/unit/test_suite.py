@@ -490,3 +490,15 @@ def test_imported_suite_must_match_its_command_and_authority(monkeypatch, tmp_pa
                    {"official": {"passed": 2}}):
         with pytest.raises(ConfigError, match="provenance"):
             verify_suite_binding({**r, **change}, service(), profile, workspace_root())
+
+
+def test_suite_cannot_certify_headers_it_does_not_forward(tmp_path, monkeypatch):
+    monkeypatch.setattr("novita_self_test.suite.checkout_revision", lambda _: PIN)
+    monkeypatch.setattr("novita_self_test.suite.checkout_clean", lambda _: True)
+    report = run_suite("params", checkout=checkout(tmp_path, "tests/params"),
+                       service=service(headers={"x-route": "custom"}))
+    assert not report["provenance"]["target_verified"]
+    assert not report["provenance"]["verified"]
+    with pytest.raises(ConfigError) as exc:
+        build_command(tmp_path, load_suite("params"), service(), extra=["--api-key"])
+    assert exc.value.code == "credential_material_forbidden"

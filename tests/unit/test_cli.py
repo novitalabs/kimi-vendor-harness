@@ -246,3 +246,24 @@ def test_parser_validate_does_not_load_endpoint_catalog(monkeypatch, capsys):
     assert output["vector_count"] == 7
     assert output["trial_count"] == 21
     assert output["kind"] == "parser_validation"
+
+
+def test_output_budget_applies_to_direct_doctor_and_saved_commands(tmp_path, monkeypatch, capsys):
+    from novita_self_test.capability_runtime import CapabilityClient
+    monkeypatch.setattr(CapabilityClient, "call", lambda *a, **kw: pytest.fail("HTTP before budget gate"))
+    monkeypatch.setenv("CLI_TEST_KEY", "synthetic-local")
+    common = ["--service-access", str(access_file(tmp_path, think_mode="kimi")), "--max-requests", "2"]
+    path = tmp_path / "plan.json"
+    direct = ["--select", "item:工程验收2"]
+    saved = ["--plan", str(path)]
+    assert main(["plan", *direct, *common, "--max-output-tokens", "131074", "--out", str(path)]) == 0
+    capsys.readouterr()
+    assert main(["doctor", *saved, *common, "--max-output-tokens", "131073"]) == 0
+    assert json.loads(capsys.readouterr().out)["output_budget"]["default_tokens"] == 131072
+    for command in (["doctor"], ["run", "--execute"]):
+        for form, ceiling, issue in ((direct, 1, "output_budget_exceeded"),
+                                     (saved, 131072, "output_budget_exceeded"),
+                                     (saved, 131075, "plan_override_invalid")):
+            assert main([*command, *form, *common, "--max-output-tokens", str(ceiling)]) == 2
+            error = json.loads(capsys.readouterr().out)
+            assert error["error"]["code"] == issue and error["endpoint_requests"] == 0

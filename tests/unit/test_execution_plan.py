@@ -201,3 +201,114 @@ def test_platform_prompt_counts_do_not_grade_an_opensource_counter():
 def test_the_supported_dialect_plans_the_keep_case():
     plan = create_plan(model="kimi-k31-pro", selectors=["共享-normalize-02"], service=_access("kimi"))
     assert plan["request_budget"] == 1
+
+
+def test_reviewed_thinking_group_is_exact_and_uses_budget(service):
+    target = replace(service, think_mode="kimi")
+    explicit = [f"item:工程验收{n}" for n in (0, 1, 3, 10, 11, 12, 25, 38, 58, 59)]
+    group = create_plan(model="kimi-k31-pro", selectors=["group:thinking"], service=target,
+                        max_requests=39, max_output_tokens=32967)
+    manual = create_plan(model="kimi-k31-pro", selectors=explicit, service=target, max_requests=39)
+    assert group["units"] == manual["units"]
+    assert group["selection"]["requested_items"] == [s[5:] for s in explicit]
+    assert group["opt_in_cases"] == ["共享-assemble-01"]
+    assert group["execution"]["max_output_tokens"] == group["max_output_tokens_budget"] == 32967
+    assert group["output_budget"] == {"explicit_tokens": 32967, "default_tokens": 0, "default_cases": []}
+    assert len(verify_plan(group, target)) == 39
+    group["selection"]["select"] = ["tag:thinking"]
+    with pytest.raises(ConfigError, match="output|frozen"):
+        verify_plan(reseal(group), target)
+
+
+def test_group_union_intersection_and_exclusion_are_model_scoped():
+    model = "kimi-k31-pro"
+    group = create_plan(model=model, selectors=["all"], filters=["group:thinking", "stage:assemble"])
+    assert [c["id"] for c in group["cases"]] == ["共享-assemble-01"]
+    difference = create_plan(model=model, selectors=["group:thinking", "group:smoke"], excludes=["group:thinking"])
+    smoke = create_plan(model=model, selectors=["smoke"])
+    ids = lambda p: {c["id"] for c in p["cases"]}
+    assert ids(difference) == ids(smoke) - ids(create_plan(model=model, selectors=["group:thinking"]))
+    with pytest.raises(ConfigError) as exc:
+        create_plan(model=model, selectors=["group:misspelled"])
+    assert exc.value.code == "selector_not_found"
+
+
+def test_omitted_token_cap_is_an_explicit_estimate(service):
+    p = create_plan(model="kimi-k31-pro", service=replace(service, think_mode="kimi"),
+                    selectors=["item:工程验收2"], max_requests=2, max_output_tokens=131073)
+    assert p["output_budget"] == {"explicit_tokens": 1, "default_tokens": 131072,
+                                   "default_cases": ["工程验收2-01"]}
+    assert p["max_output_tokens_budget"] == 131073
+    assert verify_plan(p, replace(service, think_mode="kimi"))[1].expect["completion_accounting"] == "pending_channel_prefix"
+
+
+def test_output_ceiling_counts_candidates_and_repeats_before_materializing(service, monkeypatch):
+    from novita_self_test import execution_plan
+    monkeypatch.setattr(execution_plan, "prepare_steps", lambda *a, **kw: pytest.fail("materialized over budget"))
+    for limit, code in ((255, "output_budget_exceeded"), (-1, "output_budget_invalid"), (True, "output_budget_invalid")):
+        with pytest.raises(ConfigError) as exc:
+            create_plan(model="kimi-k31-pro", service=replace(service, think_mode="kimi"),
+                        selectors=["共享-validate-02"], repeat=2, max_requests=2, max_output_tokens=limit)
+        assert exc.value.code == code
+
+
+def test_presentation_only_drift_blocks_execution_but_allows_evidence_comparison(checkout, service):
+    from novita_self_test.report_comparison import compare, scenario_bindings
+
+    def snapshot():
+        p = create_plan(model="kimi-k31-pro", selectors=["共享-constrain-01"], service=service, root=checkout)
+        steps = verify_plan(p, service, root=checkout)
+        bindings = scenario_bindings(p, steps)
+        return p, {"run_dir": "fixture", "model": p["model"], "contract": p["contract"],
+                   "target": p["target"], "producer": p["producer"], "scenario_inputs": bindings,
+                   "scenario_sha256": {k: canonical_hash(v) for k, v in bindings.items()},
+                   "results": [{**u, "status": "passed"} for u in p["units"]]}
+
+    first, a = snapshot()
+    cli = checkout / "src/novita_self_test/cli.py"
+    cli.write_text(cli.read_text() + "\n# display wording changed\n")
+    with pytest.raises(ConfigError) as exc:
+        verify_plan(first, service, root=checkout)
+    assert exc.value.code == "plan_drift"
+    _, b = snapshot()
+    assert a["producer"] != b["producer"] and a["scenario_inputs"] == b["scenario_inputs"]
+    result = compare(a, b)
+    validate_contract(result, "comparison.schema.json")
+    assert result["status"] == "passed" and result["changes"][0]["transition"] == "unchanged"
+
+    oracle = checkout / "src/novita_self_test/capability_runtime.py"
+    oracle.write_text(oracle.read_text() + "\n# the evaluator changed\n")
+    _, c = snapshot()
+    assert compare(b, c)["changes"][0]["reason"] == "evaluation_changed"
+    assert compare(b, c)["status"] == "incomplete"
+    for part in ("requests", "assertions", "specification"):
+        changed = json.loads(json.dumps(a))
+        key = next(iter(changed["scenario_inputs"]))
+        changed["scenario_inputs"][key][part] = "e" * 64
+        assert compare(a, changed)["changes"][0]["reason"] == "inconsistent_semantic_identity"
+        changed["scenario_sha256"][key] = canonical_hash(changed["scenario_inputs"][key])
+        assert compare(a, changed)["changes"][0]["reason"] == part + "_changed"
+
+
+def test_yaml_cache_is_content_keyed_isolated_and_command_local(tmp_path, monkeypatch):
+    import yaml
+    from novita_self_test.model_contract import contract_reads, read_yaml
+
+    path = tmp_path / "profile.yaml"
+    path.write_text("features: [original]")
+    loads = []
+    parse = yaml.safe_load
+    def count(value):
+        loads.append(value)
+        return parse(value)
+    monkeypatch.setattr(yaml, "safe_load", count)
+    with contract_reads():
+        read_yaml(path)["features"].append("mutated")
+        assert read_yaml(path)["features"] == ["original"]
+        assert len(loads) == 1
+        path.write_text("features: [modified]")
+        assert read_yaml(path)["features"] == ["modified"]
+        assert len(loads) == 2
+    with contract_reads():
+        assert read_yaml(path)["features"] == ["modified"]
+        assert len(loads) == 3

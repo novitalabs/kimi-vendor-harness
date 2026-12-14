@@ -27,10 +27,11 @@ from .config import (
     workspace_root,
 )
 from .contracts import SCHEMA_VERSION, issue, oracle_validator, validate_contract
-from .execution_plan import verify_plan
+from .execution_plan import check_output_budget, verify_plan
 from .model_contract import load_profile
 from .item_rollup import item_summary
-from .report_comparison import scenario_identity
+from .report_comparison import scenario_bindings, scenario_identity
+from .reporting import summarize, summary_lines
 from .request_preparation import MAX_RESPONSE_BYTES, prepare_steps, token_parameter
 from .scenario_binding import bind_request
 from .stream_checks import check_stream
@@ -775,6 +776,7 @@ def _suite_row(report: dict[str, Any]) -> dict[str, Any]:
 
 def run_plan(plan: dict[str, Any], service: ServiceAccess, *, max_requests: int,
              root: Path | None = None, timeout: float = 120, allow_opt_in: bool = False,
+             max_output_tokens: int | None = None,
              suite_reports: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     root = root or workspace_root()
     if type(max_requests) is not int or max_requests < 0:
@@ -783,6 +785,7 @@ def run_plan(plan: dict[str, Any], service: ServiceAccess, *, max_requests: int,
         raise ConfigError("timeout_invalid", "timeout must be finite and positive")
     if plan["model"] != service.model_family:
         raise ConfigError("model_mismatch", "service model_family does not match plan")
+    check_output_budget(plan, max_output_tokens)
     opt_in = [case["id"] for case in plan["cases"] if "opt_in" in case.get("tags", []) and not case["missing_requirements"]]
     if opt_in and not allow_opt_in:
         raise ConfigError("opt_in_ack_required", "selected opt-in cases require --allow-opt-in: " + ", ".join(opt_in))
@@ -915,7 +918,9 @@ def run_plan(plan: dict[str, Any], service: ServiceAccess, *, max_requests: int,
 
         rollup = item_summary(load_documents(plan["model"], root=root), plan["cases"], results,
                               suite_results)
+    signatures = scenario_bindings(plan, prepared)
     report = redact({"schema_version": SCHEMA_VERSION, "kind": "endpoint_report",
+                     **({"producer": plan["producer"], "scenario_inputs": signatures} if signatures else {}),
                      "status": status, "model": plan["model"], "run_dir": str(directory),
                      "plan_sha256": plan.get("plan_sha256"), "target": service.public_dict(), "repeat": plan["repeat"],
                      **({"contract": plan["contract"]} if "contract" in plan else {}),
@@ -927,8 +932,10 @@ def run_plan(plan: dict[str, Any], service: ServiceAccess, *, max_requests: int,
                      "gate_summary": {**gate_summary(plan["cases"], results, plan["repeat"]),
                                       **({"items": rollup["gate"]} if rollup else {})},
                      "items": rollup["items"] if rollup else [],
+                     "summary": summarize(rollup["items"] if rollup else [], results, plan.get("selection"), stop_reason),
                      "official_suites": [_suite_row(report) for report in suite_results.values()],
-                     "scenario_sha256": {case["id"]: scenario_identity(case, plan) for case in plan["cases"]},
+                     "scenario_sha256": {case["id"]: (canonical_hash(signatures[case["id"]]) if signatures
+                                                       else scenario_identity(case, plan)) for case in plan["cases"]},
                      "stop_reason": stop_reason, "planned_requests": expected_count, "actual_requests": actual_requests,
                      "results": results, "disclaimer": "Capability regression evidence; not a model-quality benchmark or vendor acceptance."}, credential)
     validate_contract(report, "report.schema.json")
@@ -938,6 +945,8 @@ def run_plan(plan: dict[str, Any], service: ServiceAccess, *, max_requests: int,
         c = report["contract"]
         lines.extend([f"Contract `{c['vendor']}/{c['release']}@{c['revision']}` via `{c['protocol']}`",
                       f"Contract SHA-256 `{c['sha256']}`", ""])
+    lines.extend(summary_lines(report["summary"]))
+    lines.extend(["", "## Unit receipts", ""])
     for result in report["results"]:
         lines.append(f"- {result['id']} ({result.get('mode', 'not executed')}): **{result['status']}**")
         lines.extend(f"  - {problem['code']}: {problem['message']}" for problem in result["problems"])

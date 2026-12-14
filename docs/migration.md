@@ -18,6 +18,18 @@ Editing a version number invalidates their integrity checks.
 - Archived endpoint report formats 4 and 5 remain readable. Compare only
   reports of the same format with compatible contracts and scenarios.
   A cross-format comparison cannot establish a fix or regression.
+- The v1 contract revision `2026-12-14.2` identifies Kimi K3.1 test
+  groups, usage accounting, the official suite source and the revised
+  coverage of engineering row 2. Existing v1 runs with intact receipts
+  can be inspected with [report](gateway-evidence.md). New runs carry
+  an explicit selection and cost breakdown. Refreeze before execution.
+- New reports include compiled request and assertion fingerprints,
+  scenario definitions and evaluator identity. A CLI or reporting-only
+  change can leave those inputs identical even when the producer changes.
+  The frozen-plan execution check still requires an exact producer match.
+  Missing semantic identities, a different contract, or a change in the
+  evaluator prevents an equivalence claim. Two original reports continue
+  to use their original full fingerprints.
 - Changing the profile format affects the contract digest even when every
   acceptance requirement and every compiled request stays the same. Use the
   new contract digest for new runs and associated suite reports.

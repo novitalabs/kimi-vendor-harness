@@ -25,7 +25,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from .config import ConfigError, ServiceAccess, canonical_hash, redact, safe_path, strict_json, workspace_root
+from .config import ConfigError, ServiceAccess, canonical_hash, find_secret, redact, safe_path, strict_json, workspace_root
 from .model_contract import DEFAULT_MODEL, identity, load_profile, read_yaml
 from .protocols import check_mode, resolve_protocol
 from .contracts import SCHEMA_VERSION, issue
@@ -163,6 +163,9 @@ def build_command(checkout: Path, definition: dict[str, Any], service: ServiceAc
     output format is pinned here rather than inherited. Extra pytest flags
     cannot replace the target that the report will be bound to.
     """
+    if find_secret(extra or []) or any(arg.split("=", 1)[0] in {"--api-key", "--api_key", "--authorization"}
+                                       for arg in extra or []):
+        raise ConfigError("credential_material_forbidden", "suite credentials must stay out of command arguments")
     if any(arg.split("=", 1)[0] in {"--base-url", "--smoke-model", "--think-mode"} for arg in extra or []):
         raise ConfigError("official_suite_report_invalid", "suite extras cannot override the bound service or dialect")
     argparse = [python, "-m", "pytest", definition["target"], "-o", "addopts=",
@@ -235,7 +238,7 @@ def suite_provenance(report: dict, service: ServiceAccess, pin: str, clean: bool
     suffix = actual[len(expected):]
     display = {"-v", "-vv", "--verbose", "--color=yes", "--color=no", "--color=auto",
                "--tb=long", "--tb=short", "--tb=auto", "--tb=line", "--tb=no", "--tb=native"}
-    target = (report.get("service_sha256") == canonical_hash(service.public_dict())
+    target = (not service.headers and report.get("service_sha256") == canonical_hash(service.public_dict())
               and actual[:len(expected)] == expected and report["target"] == definition["target"])
     arguments = target and all(a in display for a in suffix) and report["mode"] == "official"
     revision = report.get("revision") == pin
@@ -253,7 +256,8 @@ def verify_suite_binding(report: dict, service: ServiceAccess, profile: dict, ro
     if proof is None:  # Legacy evidence can be read but cannot be promoted.
         return
     expected = suite_provenance(report, service, suite_pin(profile, root), proof["working_tree_clean"])
-    if proof != expected or report["official"] != load_suite(report["suite"])["official"]:
+    if (proof != expected or report["official"] != load_suite(report["suite"])["official"]
+            or (report["status"] == "passed" and not expected["verified"])):
         raise ConfigError("official_suite_report_invalid", "suite provenance differs from its target or pinned command")
 
 

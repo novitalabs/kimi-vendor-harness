@@ -26,6 +26,9 @@
       "type": "integer",
       "minimum": 0
     },
+    "max_output_tokens_budget": {"type": "integer", "minimum": 0},
+    "max_output_tokens": {"type": ["integer", "null"], "minimum": 0},
+    "output_budget": {"$ref":"plan.schema.json#/properties/output_budget"},
     "max_requests": {
       "type": "integer",
       "minimum": 0

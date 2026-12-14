@@ -263,7 +263,22 @@ codes:
   - code: renderer_vectors_invalid
     family: problem
     stage: component
+  - code: run_evidence_invalid
+    family: config
+    stage: authoring
+  - code: gateway_evidence_invalid
+    family: config
+    stage: authoring
   - code: report_invalid
+    family: config
+    stage: authoring
+  - code: output_budget_invalid
+    family: config
+    stage: authoring
+  - code: output_budget_exceeded
+    family: config
+    stage: authoring
+  - code: retest_service_stopped
     family: config
     stage: authoring
   - code: request_budget_exceeded

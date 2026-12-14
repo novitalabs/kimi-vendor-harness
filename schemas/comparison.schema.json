@@ -34,6 +34,8 @@
     "endpoint_requests": {
       "const": 0
     },
+    "baseline_producer": {"anyOf":[{"$ref":"plan.schema.json#/properties/producer"},{"type":"null"}]},
+    "candidate_producer": {"anyOf":[{"$ref":"plan.schema.json#/properties/producer"},{"type":"null"}]},
     "baseline_status": {"type": ["string", "null"]},
     "candidate_status": {"type": ["string", "null"]},
     "summary": {
