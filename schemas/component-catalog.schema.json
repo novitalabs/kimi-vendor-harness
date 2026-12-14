@@ -12,6 +12,7 @@
     "warning"
   ],
   "properties": {
+    "model": {"type": "string"},
     "schema_version": {
       "const": 1
     },

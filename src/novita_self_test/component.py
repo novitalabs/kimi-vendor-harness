@@ -19,10 +19,9 @@ from jsonschema import Draft202012Validator
 from .adapter_process import exchange
 from .config import ConfigError, find_secret, redact, safe_path, strict_json, workspace_root
 from .contracts import issue
+from .model_contract import DEFAULT_MODEL, identity, load_profile
 
-# boundary -> what a reply must contain. `bundle` names the fixture directory
-# holding repository-owned goldens; `None` means the caller must supply vectors,
-# because inventing them would fabricate a checkpoint contract.
+# Code defines the adapter reply shape. The selected profile owns the vectors.
 BOUNDARIES: dict[str, dict[str, Any]] = {
     # `render` and `parse` predate this module and keep their own vector format
     # and report schemas. They are listed so the catalog is complete, and the
@@ -30,7 +29,6 @@ BOUNDARIES: dict[str, dict[str, Any]] = {
     "render": {
         "title": "Prompt rendering / encoding",
         "stage": "render",
-        "bundle": None,
         "reply": ("id", "token_ids"),
         "legacy": "renderer",
         "explain": "messages -> token id sequence, checked against a provenance-pinned checkpoint golden",
@@ -38,7 +36,6 @@ BOUNDARIES: dict[str, dict[str, Any]] = {
     "parse": {
         "title": "Tool-call parsing",
         "stage": "tool",
-        "bundle": None,
         "reply": ("reasoning", "content", "tool_calls"),
         "legacy": "parser",
         "explain": "generated text chunks -> channels and calls",
@@ -46,64 +43,63 @@ BOUNDARIES: dict[str, dict[str, Any]] = {
     "constrain": {
         "title": "Tool constraint acceptance",
         "stage": "constrain",
-        "bundle": "constrain",
         "reply": ("accepted", "reason"),
         "explain": "a tool declaration or response_format -> whether the grammar compiles",
     },
     "normalize": {
         "title": "Message and tool normalization",
         "stage": "normalize",
-        "bundle": "normalize",
         "reply": ("messages",),
         "explain": "an OpenAI request -> the ordered normalized message list the renderer will consume",
     },
     "thinking": {
         "title": "K3.1 thinking controls",
         "stage": "normalize",
-        "bundle": "thinking",
         "reply": ("channel", "controls"),
         "explain": "a client request -> opening channel and effective effort/keep at the model boundary",
     },
     "assemble": {
         "title": "Stream assembly",
         "stage": "assemble",
-        "bundle": "assemble",
         "reply": ("frames",),
         "explain": "parsed channels -> SSE chunk objects, before they are serialized",
     },
     "usage": {
         "title": "Usage serialization",
         "stage": "usage",
-        "bundle": "usage",
         "reply": ("usage",),
         "explain": "counters -> the public usage object including details",
     },
 }
 
 
-def describe() -> list[dict[str, Any]]:
+def describe(model: str = DEFAULT_MODEL) -> list[dict[str, Any]]:
     root = workspace_root()
+    enabled = load_profile(model, root)["contract"]["components"]
     rows = []
     for name, spec in sorted(BOUNDARIES.items()):
-        bundle = spec["bundle"]
-        vectors = None if bundle is None else f"components/{bundle}/vectors.jsonl"
+        if name not in enabled:
+            continue
+        vectors = enabled[name]
+        command = (f"kimi-harness {spec['legacy']} run" if spec.get("legacy")
+                   else f"kimi-harness component run --boundary {name}")
+        if model != DEFAULT_MODEL:
+            command += f" --model {model}"
         rows.append({"boundary": name, "stage": spec["stage"], "title": spec["title"],
                      "explain": spec["explain"], "bundled_vectors": vectors,
                      "vectors_present": bool(vectors and (root / vectors).is_file()),
-                     "command": (f"kimi-harness {spec['legacy']} run" if spec.get("legacy")
-                                 else f"kimi-harness component run --boundary {name}")})
+                     "command": command})
     return rows
 
 
-def _vector_path(boundary: str, vectors: Path | None, root: Path) -> Path:
-    spec = BOUNDARIES[boundary]
+def _vector_path(boundary: str, vectors: Path | None, root: Path, bundled: str | None) -> Path:
     if vectors is not None:
         return vectors
-    if spec["bundle"] is None:
+    if bundled is None:
         raise ConfigError("component_vectors_required",
                           f"{boundary} has no repository-owned goldens; supply --vectors explicitly",
                           path=["vectors"])
-    return safe_path(root, f"components/{spec['bundle']}/vectors.jsonl")
+    return safe_path(root, bundled)
 
 
 def _load_vectors(path: Path, reply_fields: tuple[str, ...]) -> list[dict]:
@@ -151,25 +147,26 @@ def _value_matches(actual: Any, expected: Any) -> bool:
 
 
 def run(boundary: str, vectors: Path | None = None, adapter: str | None = None,
-        timeout: float = 30) -> dict:
+        timeout: float = 30, *, model: str = DEFAULT_MODEL) -> dict:
     root = workspace_root()
-    if boundary not in BOUNDARIES:
+    enabled = load_profile(model, root)["contract"]["components"]
+    if boundary not in BOUNDARIES or boundary not in enabled:
         raise ConfigError("component_boundary_unknown",
                           f"unknown component boundary: {boundary}",
-                          expected=sorted(BOUNDARIES), path=["boundary"])
+                          expected=sorted(enabled), path=["boundary"])
     spec = BOUNDARIES[boundary]
     if legacy := spec.get("legacy"):
         raise ConfigError("component_legacy_boundary",
                           f"{boundary} keeps its own vector format; use `kimi-harness {legacy} run`",
                           expected=f"kimi-harness {legacy} validate/run", path=["boundary"])
-    report: dict[str, Any] = {"schema_version": 1,
+    report: dict[str, Any] = {"schema_version": 1, "model": model, "contract": identity(model, root),
                               "kind": "component_validation" if adapter is None else "component_report",
                               "status": "passed", "boundary": boundary, "stage": spec["stage"],
                               "vectors": None, "vectors_sha256": None, "vector_count": 0,
                               "results": [], "problems": [], "stderr": "", "endpoint_requests": 0,
                               "warning": "Offline component evidence; it does not replace endpoint behavior."}
     try:
-        path = _vector_path(boundary, vectors, root)
+        path = _vector_path(boundary, vectors, root, enabled[boundary])
         before = path.read_bytes()
         cases = _load_vectors(path, spec["reply"])
         if path.read_bytes() != before:

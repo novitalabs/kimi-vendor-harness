@@ -4,10 +4,14 @@ This repository is the engineering-acceptance and regression harness for the
 Kimi K3.1-Pro deployment. It does not implement accuracy scoring (KVV, OCRBench,
 MMMU Pro, Beam) or stress/SLA runs; those are launched or referenced from their
 own environments and their numbers never enter a case oracle.
-`kimi-k31-pro` is the only supported profile; do not add profiles for other Kimi
-models.
+`kimi-k31-pro` is the only reviewed release in this checkout. Do not add
+profiles for other Kimi models in this migration. Keep synthetic vendor and
+release fixtures in temporary test checkouts. The [contract guide](docs/model-contracts.md)
+describes the model, protocol and deployment boundaries.
 
-- Official acceptance rows are first class in `sources/requirements/`, in two
+- Scope assets through the selected v3 profile. Register every case file
+  explicitly. Never choose behavior from a served alias, engine name or URL.
+  For Kimi, official acceptance rows live in `sources/requirements/` in two
   families: `工程验收<n>` for engineering rows and `精度验收-<job>` for accuracy
   jobs. Cases live under `eval/<stage>/cases.jsonl`, one directory per pipeline
   stage, and attach to rows as `witnesses`; do not make the catalog mirror the
@@ -33,8 +37,9 @@ models.
 - `knowledge/failures.yaml` must describe the source exactly. Adding or removing
   an emitted code means updating it in the same change; the registry test fails
   otherwise.
-- `kimi-harness` is the only installed test CLI: `plan`, `lint`, `doctor`, `run`,
-  `items validate/entry`, `component list/validate/run`, `parser validate/run`,
+- `kimi-harness` is the only installed test CLI. It provides `contracts`,
+  `plan`, `lint`, `doctor`, `run`, `items validate/entry/verify-thinking`,
+  `component list/validate/run`, `parser validate/run`,
   `renderer validate/run`, `suite list/run`, and offline `compare`. Do not add
   legacy aliases.
   `items entry` prints an external suite's command and never executes or scores

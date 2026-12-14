@@ -17,11 +17,10 @@ from .config import ConfigError, canonical_hash, find_secret, safe_path, strict_
 from .contracts import validate_contract
 from .execution_plan import load_plan, replay_plan
 from .item_rollup import item_verdict
+from .model_contract import load_profile
 from .report_comparison import load_report
 from .requirements import load_documents, validate_documents
 
-# The whole new-feature checklist (row 9), accuracy and SLA are outside this scope.
-ITEMS = tuple(f"工程验收{i}" for i in (0, 1, 3, 10, 11, 12, 25, 38, 58, 59))
 SAMPLER_FLOATS = {"temperature", "top_p", "presence_penalty", "frequency_penalty"}
 SUCCESS = {"passed", "observed"}
 
@@ -188,23 +187,24 @@ def verify_thinking(directory: Path, observations: Path | None = None) -> dict:
     plan = load_plan(safe_path(directory, "plan.json"))
     report = load_report(safe_path(directory, "report.json"))
     units = replay_plan(plan)
-    _require(plan["model"] == "kimi-k31-pro" and plan["target"]["think_mode"] == "kimi"
+    scope = load_profile(plan["model"])["contract"].get("thinking_items", [])
+    _require(scope and plan["target"]["think_mode"] == "kimi" and plan["contract"] == report.get("contract")
              and all(plan[k] == report[k] for k in ("plan_sha256", "model", "target", "repeat"))
              and report["planned_requests"] == plan["request_budget"],
              "expected a matching Kimi platform plan and run")
     docs = load_documents(plan["model"])
-    _require(not validate_documents(docs, load_cases()), "invalid registry bindings")
+    _require(not validate_documents(docs, load_cases(model=plan["model"])), "invalid registry bindings")
     rows = {i["id"]: i for d in docs for i in d["items"]}
-    _require(set(ITEMS) <= rows.keys(), "thinking requirement is missing from the registry")
-    witnesses = {c for name in ITEMS for c in rows[name]["witnesses"]}
+    _require(set(scope) <= rows.keys(), "thinking requirement is missing from the registry")
+    witnesses = {c for name in scope for c in rows[name]["witnesses"]}
     capture, by_trace = _read_capture(observations, plan)
     header = capture.get("trace_header", "x-trace-id")
     results, receipts = _receipts(directory, units, report, witnesses, header, by_trace)
     selected = {case["id"] for case in plan["cases"]}
-    items = [_item(rows[name], selected, results, receipts) for name in ITEMS]
+    items = [_item(rows[name], selected, results, receipts) for name in scope]
     return {"schema_version": 1, "kind": "thinking_verification", "model": plan["model"], "endpoint_requests": 0,
-            "plan_sha256": plan["plan_sha256"], "observations_sha256": capture.get("sha256"),
+            "plan_sha256": plan["plan_sha256"], "observations_sha256": capture.get("sha256"), "contract": plan["contract"],
             "source": capture.get("source"), "runtime_id": capture.get("runtime_id"), "trace_header": header,
             "status": _summary(items), "mandatory_status": _summary(i for i in items if i["mandatory"]),
-            "items": items, "scope": "Selected K3.1 thinking requirements only. Observation provenance is caller-supplied. "
+            "items": items, "scope": "Selected thinking requirements only. Observation provenance is caller-supplied. "
                                      "This does not certify an endpoint or replace vendor acceptance."}

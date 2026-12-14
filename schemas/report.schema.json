@@ -2,9 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "additionalProperties": false,
+  "if": {"properties": {"schema_version": {"const": 5}}},
+  "then": {"required": ["contract"]},
+  "else": {"not": {"required": ["contract"]}},
   "properties": {
+    "contract": {"$ref": "contract.schema.json"},
     "schema_version": {
-      "const": 4
+      "enum": [4, 5]
     },
     "kind": {
       "const": "endpoint_report"

@@ -8,7 +8,7 @@
       "type": "object",
       "required": ["id", "title", "capability", "tags", "source", "knowledge", "likely_components", "determinism", "role", "stage", "modes", "max_output_tokens", "steps"],
       "properties": {
-        "id": {"type": "string", "pattern": "^(工程验收[0-9]+-[0-9]+|共享-[a-z]+-[0-9]+)$",
+        "id": {"type": "string", "pattern": "^(工程验收[0-9]+-[0-9]+|共享-[a-z]+-[0-9]+|[a-z][a-z0-9_-]*([.][a-z0-9_-]+)+)$",
                "description": "工程验收<row>-<n> when the case answers exactly one official row; 共享-<stage>-<n> when it witnesses several."},
         "title": {"type": "string", "minLength": 1},
         "capability": {"type": "string", "pattern": "^[a-z_]+(?:/[a-z_]+)*$"},

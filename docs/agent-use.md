@@ -1,7 +1,12 @@
-# Kimi K3.1-Pro agent guide
+# Model acceptance agent guide
 
 Use the installed `kimi-harness` CLI from the [external environment](../README.md#install).
-Record the harness commit. The only supported profile is `kimi-k31-pro`.
+Record the harness commit. Run `kimi-harness contracts` first to identify
+the exact [model release and contract revision](model-contracts.md). This
+checkout ships `kimi-k31-pro`. Use a new bound plan for each target.
+Keep `model_family` equal to the contract key. The route alias goes in
+`served_model`, and optional `engine`, `engine_version` and `gateway`
+describe the deployment. Never pick a contract by guessing from an alias.
 
 | Question | Start here | Traffic |
 |---|---|---|
@@ -15,7 +20,8 @@ Record the harness commit. The only supported profile is `kimi-k31-pro`.
 ## Find the row
 
 ```bash
-kimi-harness items validate
+kimi-harness contracts
+kimi-harness items validate --model kimi-k31-pro
 kimi-harness plan --format items
 kimi-harness plan --select item:工程验收24 --format summary
 kimi-harness plan --select stage:assemble --filter item:工程验收26 --format catalog
@@ -323,14 +329,16 @@ requires reconciliation before retry. Never assume zero cost.
 
 | JSON kind | Version | Schema in `schemas/` |
 |---|---|---|
+| `contract_catalog` | 1 | `contract-catalog.schema.json` |
 | `requirement_lint` | 1 | `requirement-lint.schema.json` |
 | `requirement_items` | 1 | `requirement-catalog.schema.json` |
 | `item_entry` | 1 | `item-entry.schema.json` |
 | `case_lint` | 1 | `lint.schema.json` |
 | `case_catalog` | 1 | `catalog.schema.json` |
-| `endpoint_plan` | 5 | `plan.schema.json` |
+| `endpoint_plan` | 6 | `plan.schema.json` |
 | `doctor` | 1 | `doctor.schema.json` |
-| `endpoint_report` | 4 | `report.schema.json` |
+| `endpoint_report` | 5 | `report.schema.json` |
+| `thinking_verification` | 1 | `thinking-verification.schema.json` |
 | `endpoint_evidence` | 3 | `evidence.schema.json` |
 | `official_suite_catalog` | 1 | `official-suite-catalog.schema.json` |
 | `official_suite` | 1 | `official-suite.schema.json` |

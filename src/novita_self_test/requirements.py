@@ -10,6 +10,7 @@ from __future__ import annotations
 import difflib
 import fnmatch
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
 from .config import ConfigError, find_secret, safe_path, workspace_root
+from .model_contract import check_key, load_profile, read_yaml
 
 # The stages a requirement can land on. These are the pages under
 # knowledge/pipeline/ and the `stage` values in knowledge/failures.yaml, so a
@@ -28,19 +30,24 @@ STAGES = ("validate", "normalize", "render", "constrain", "sample",
 
 
 def registry_path(model: str, revision: str, root: Path | None = None) -> Path:
-    return (root or workspace_root()) / "sources/requirements" / model / revision / "items.yaml"
+    root = (root or workspace_root()).resolve()
+    if not isinstance(revision, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", revision):
+        raise ConfigError("requirements_invalid", "invalid document directory")
+    return safe_path(root, f"sources/requirements/{check_key(model)}/{revision}/items.yaml")
 
 
 def load_index(model: str, *, root: Path | None = None) -> dict[str, Any]:
     """Read which document revisions make up one model's acceptance surface."""
-    from .case_catalog import read_yaml
-
     root = (root or workspace_root()).resolve()
-    path = root / "sources/requirements" / model / "index.yaml"
+    path = safe_path(root, f"sources/requirements/{check_key(model)}/index.yaml")
     index = read_yaml(path)
     for key in ("primary", "documents"):
         if key not in index:
             raise ConfigError("requirements_invalid", f"{path.name} needs {key}", path=[key])
+    if (index.get("model") != model or not isinstance(index["documents"], list)
+            or not all(isinstance(v, str) for v in index["documents"])
+            or len(set(index["documents"])) != len(index["documents"])):
+        raise ConfigError("requirements_invalid", "index needs a matching model and unique document revisions")
     if index["primary"] not in index["documents"]:
         raise ConfigError("requirements_invalid", "primary revision is not listed in documents")
     for revision in index["documents"]:
@@ -96,7 +103,13 @@ def validate_bindings(registry: dict[str, Any], cases: list[dict], *, root: Path
     problems: list[dict] = []
     known_cases = {case["id"]: case for case in cases}
     seen: set[str] = set()
-    provenance = _provenance_ids(root)
+    profile = load_profile(registry["model"], root)
+    binding = profile["contract"]
+    provenance = set(read_yaml(safe_path(root, binding["provenance"])).get("sources", {}))
+    reference = profile["authority"]["api_contract"]
+    if reference and reference not in {f"{binding['provenance']}#{key}" for key in provenance}:
+        problems.append(_problem("requirements_invalid", "API contract must reference this model's provenance",
+                                 path=["authority", "api_contract"]))
 
     if registry["document"]["source"] not in provenance:
         problems.append(_problem("requirements_invalid", "document source is not a provenance key",
@@ -104,6 +117,14 @@ def validate_bindings(registry: dict[str, Any], cases: list[dict], *, root: Path
                                  path=["document", "source"]))
     for index, item in enumerate(registry["items"]):
         where = ["items", index]
+        if (profile["authority"]["stream_protocol"] == "kimi-stream-k31"
+                and not item["id"].startswith(("工程验收", "精度验收-"))):
+            problems.append(_problem("requirements_invalid", "Kimi row id is outside the acceptance families",
+                                     path=[*where, "id"]))
+        method = item.get("method") or ""
+        if method.startswith("KVV:") and method[4:] not in binding["suites"]:
+            problems.append(_problem("requirements_invalid", "suite is not bound to this contract",
+                                     path=[*where, "method"]))
         if item["id"] in seen:
             problems.append(_problem("requirements_invalid", "duplicate item id", actual=item["id"], path=[*where, "id"]))
         seen.add(item["id"])
@@ -169,12 +190,6 @@ def validate_bindings(registry: dict[str, Any], cases: list[dict], *, root: Path
     return problems
 
 
-def _provenance_ids(root: Path) -> set[str]:
-    from .case_catalog import read_yaml
-
-    return set(read_yaml(root / "sources/provenance.yaml").get("sources", {}))
-
-
 def _problem(code: str, message: str, *, expected: Any = None, actual: Any = None,
              path: list[str | int] | None = None) -> dict[str, Any]:
     return {"code": code, "message": message, "expected": expected, "actual": actual, "path": path or []}
@@ -220,6 +235,12 @@ def validate_documents(documents: list[dict[str, Any]], cases: list[dict], *,
                                          expected=owner, actual=item["id"],
                                          path=[document["_path"], "items", item["id"]]))
             seen[item["id"]] = revision
+    if documents:
+        profile = load_profile(documents[0]["model"], root)
+        for item_id in profile["contract"].get("thinking_items", []):
+            if item_id not in seen:
+                problems.append(_problem("requirements_invalid", "thinking group references an unknown item",
+                                         actual=item_id, path=["contract", "thinking_items"]))
     return problems
 
 
@@ -307,7 +328,7 @@ def validate_report(model: str, *, root: Path | None = None) -> dict[str, Any]:
 
     root = (root or workspace_root()).resolve()
     documents = load_documents(model, root=root)
-    cases = load_cases(root)
+    cases = load_cases(root, model=model)
     problems = validate_documents(documents, cases, root=root)
     return {
         "schema_version": 1, "kind": "requirement_lint",

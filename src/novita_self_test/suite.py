@@ -25,7 +25,9 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from .config import ConfigError, ServiceAccess, redact
+from .config import ConfigError, ServiceAccess, canonical_hash, redact
+from .model_contract import DEFAULT_MODEL, identity, load_profile
+from .protocols import check_mode, resolve_protocol
 from .contracts import issue
 
 # `official` is copied from the accuracy sheet (cPoUBI), not inferred.
@@ -110,15 +112,16 @@ def load_suite_report(path: Path) -> dict[str, Any]:
     return value
 
 
-def suite_rows() -> list[dict[str, Any]]:
+def suite_rows(model: str = DEFAULT_MODEL) -> list[dict[str, Any]]:
     """The catalog row, field by field.
 
     Spreading the definition would leak whatever a future key happens to be and
     fail the catalog contract at the caller; naming the fields keeps the
     contract and the output in step.
     """
+    enabled = load_profile(model)["contract"]["suites"]
     return [{"suite": name, **{key: definition[key] for key in CATALOG_FIELDS if key in definition}}
-            for name, definition in OFFICIAL_SUITES.items()]
+            for name, definition in OFFICIAL_SUITES.items() if name in enabled]
 
 
 def load_suite(name: str) -> dict[str, Any]:
@@ -159,9 +162,11 @@ def build_command(checkout: Path, definition: dict[str, Any], service: ServiceAc
     `-o addopts=` clears whatever the checkout sets for itself. KVV ships
     `addopts = "-q"`, and a second `-q` on top of it silences the final tally
     line that this module reads. Counting is this module's only job, so the
-    output format is pinned here rather than inherited. Per-suite flags follow,
-    then any caller extras last so they can override.
+    output format is pinned here rather than inherited. Extra pytest flags
+    cannot replace the target that the report will be bound to.
     """
+    if any(arg.split("=", 1)[0] in {"--base-url", "--smoke-model", "--think-mode"} for arg in extra or []):
+        raise ConfigError("official_suite_report_invalid", "suite extras cannot override the bound service or dialect")
     argparse = [python, "-m", "pytest", definition["target"], "-o", "addopts=",
                 "--base-url", service.base_url,
                 "--smoke-model", service.served_model,
@@ -267,12 +272,17 @@ def run_suite(name: str, *, checkout: Path, service: ServiceAccess, execute: boo
     the numbers instead of quietly presenting one as the other.
     """
     definition = load_suite(name)
+    profile = load_profile(service.model_family)
+    if name not in profile["contract"]["suites"]:
+        raise ConfigError("official_suite_unknown", f"{name} is not bound to {service.model_family}")
+    check_mode(resolve_protocol(profile["authority"]["stream_protocol"]), service.think_mode)
     root = check_checkout(checkout, definition)
     stragglers = unfetched_lfs(root)
     run_extra = [*(extra or []), *(deselect_args(definition) if endpoint_only else [])]
     command = build_command(root, definition, service, python=python, extra=run_extra)
     report: dict[str, Any] = {
         "schema_version": 1, "kind": "official_suite", "suite": name, "title": definition["title"],
+        "contract": identity(service.model_family), "service_sha256": canonical_hash(service.public_dict()),
         "target": definition["target"], "checkout": str(root), "command": command,
         "revision": checkout_revision(root),
         "official": definition["official"], "official_result": definition["official_result"],

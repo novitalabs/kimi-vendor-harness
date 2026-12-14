@@ -1,7 +1,33 @@
-schema_version: 2
+schema_version: 3
 model_id: kimi-k31-pro
 family: kimi-k31
 status: ready
+contract:
+  vendor: moonshot
+  release: k3.1-pro
+  # Version of this reviewed acceptance definition, independent of the engine build.
+  revision: "2026-12-14.1"
+  provenance: sources/provenance.yaml
+  case_files:
+    - eval/assemble/cases.jsonl
+    - eval/constrain/cases.jsonl
+    - eval/normalize/cases.jsonl
+    - eval/render/cases.jsonl
+    - eval/sample/cases.jsonl
+    - eval/structured/cases.jsonl
+    - eval/tool/cases.jsonl
+    - eval/usage/cases.jsonl
+    - eval/validate/cases.jsonl
+  components:
+    render: null
+    parse: eval/parser/k3-conformance.jsonl
+    normalize: components/normalize/vectors.jsonl
+    thinking: components/thinking/vectors.jsonl
+    constrain: components/constrain/vectors.jsonl
+    assemble: components/assemble/vectors.jsonl
+    usage: components/usage/vectors.jsonl
+  suites: [k3-features, prompt-tokens, params, tool-call-json-schema]
+  thinking_items: [工程验收0, 工程验收1, 工程验收3, 工程验收10, 工程验收11, 工程验收12, 工程验收25, 工程验收38, 工程验收58, 工程验收59]
 # Obligations from the official K3.1 vendor contract, not a progress report on
 # any framework. Each claim cites the reviewed section it came from.
 features:
@@ -98,7 +124,7 @@ authority:
   - Accuracy (KVV suites, deepSWE, Kimi code bench) and stress/SLA acceptance are
     handed to their own environments; this profile covers engineering acceptance.
 notes:
-- K3.1 Pro is the only supported Kimi model. K3 and K3-Flash profiles are retired.
+- K3.1 Pro is the only reviewed model release in this checkout.
 - Thinking defaults to enabled. thinking.effort defaults to max and accepts low,
   high and max. It takes precedence over reasoning_effort. Disabled mode ignores
   effort and keep. Wire success alone cannot establish the effective values.

@@ -8,10 +8,12 @@ from pathlib import Path
 
 from . import __version__
 from . import requirements as req
-from .case_catalog import build_plan, load_cases, load_profile, select_cases
+from .case_catalog import build_plan, load_cases, select_cases
 from .request_preparation import MAX_RESPONSE_BYTES, PreparedStep, prepare_steps, token_parameter
 from .config import ConfigError, ServiceAccess, canonical_hash, redact, safe_path, strict_json, workspace_root
 from .contracts import validate_contract
+from .model_contract import definition_files, identity
+from .protocols import ChatProtocol, resolve_protocol
 
 NETWORK_ENV = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy",
                "SSL_CERT_FILE", "SSL_CERT_DIR")
@@ -22,48 +24,13 @@ def file_hash(path: Path) -> str:
 
 
 def producer_identity(root: Path) -> dict[str, str]:
-    files = [*sorted((root / "src/novita_self_test").glob("*.py")),
+    files = [*sorted((root / "src/novita_self_test").rglob("*.py")),
              *sorted((root / "schemas").glob("*.schema.json")), root / "pyproject.toml", root / "uv.lock"]
     return {"version": __version__, "source_sha256": canonical_hash({path.relative_to(root).as_posix(): file_hash(path) for path in files})}
 
 
-DIALECTS = {"kimi": "anthropic", "opensource": "opensource"}
-
-
-def check_thinking_dialect(model: str, service: ServiceAccess, plan: dict, cases: list[dict], root: Path) -> None:
-    """Check both request compilation and the selected counting convention.
-
-    The opensource compiler drops canonical keep. The vendor's opensource
-    prompt-token suite also shifts the baseline before applying tolerance.
-    Absolute platform counts are only meaningful in the profile's dialect.
-    """
-    required = load_profile(model, root)["authority"].get("thinking_dialect", "either")
-    actual = DIALECTS.get(service.think_mode)
-    if required == "either" or actual == required:
-        return
-    needs = sorted(case["id"] for case in cases
-                   if any("thinking_keep" in step or "prompt_tokens" in step["expect"]
-                          for step in case["steps"]))
-    if not needs:
-        return
-    raise ConfigError("thinking_dialect_mismatch",
-                      f"{model} requires the {required} thinking dialect; the target uses {service.think_mode}",
-                      expected={"think_mode": {"anthropic": "kimi", "opensource": "opensource"}[required]},
-                      actual={"think_mode": service.think_mode, "affected_cases": needs},
-                      path=["service_access", "think_mode"])
-
-
-def _requirement_paths(model: str, root: Path) -> list[str]:
-    try:
-        index = req.load_index(model, root=root)
-    except ConfigError:
-        return []
-    base = f"sources/requirements/{model}"
-    return [f"{base}/index.yaml", *(f"{base}/{revision}/items.yaml" for revision in index["documents"])]
-
-
 def _inputs(cases: list[dict], model: str, root: Path) -> dict[str, str]:
-    paths = {f"profiles/{model}.yaml", "sources/provenance.yaml", *_requirement_paths(model, root)}
+    paths = set(definition_files(model, root))
     for case in cases:
         paths.add(case["file"])
         for step in case["steps"]:
@@ -72,12 +39,12 @@ def _inputs(cases: list[dict], model: str, root: Path) -> dict[str, str]:
     return {relative: file_hash(safe_path(root, relative)) for relative in sorted(paths)}
 
 
-def execution_config(*, max_requests: int, timeout: float) -> dict:
+def execution_config(*, max_requests: int, timeout: float, protocol: ChatProtocol | None) -> dict:
     if type(max_requests) is not int or max_requests < 0:
         raise ConfigError("request_budget_invalid", "max_requests must be a nonnegative integer")
     if not math.isfinite(timeout) or timeout <= 0:
         raise ConfigError("timeout_invalid", "timeout must be finite and positive")
-    return {"token_parameter": token_parameter(), "timeout_seconds": timeout,
+    return {"token_parameter": token_parameter(protocol), "timeout_seconds": timeout,
             "max_response_bytes": MAX_RESPONSE_BYTES, "max_requests": max_requests,
             "network_env_sha256": canonical_hash({name: os.environ.get(name) for name in NETWORK_ENV})}
 
@@ -100,8 +67,7 @@ def create_plan(*, model: str, selectors: list[str] | None = None,
                 service: ServiceAccess | None = None, max_requests: int = 32, timeout: float = 120,
                 root: Path | None = None, retest: dict | None = None) -> dict:
     root = (root or workspace_root()).resolve()
-    load_profile(model, root)
-    cases = load_cases(root)
+    cases = load_cases(root, model=model)
     documents = req.load_documents(model, root=root)
     # `item:` is a requirement-alias, resolved before case selector semantics so
     # union/filter/exclude keep working unchanged.
@@ -127,26 +93,33 @@ def create_plan(*, model: str, selectors: list[str] | None = None,
 def _freeze(cases: list[dict], *, model: str, repeat: int, service: ServiceAccess | None,
             max_requests: int, timeout: float, root: Path, retest: dict | None = None,
             archived_execution: dict | None = None) -> tuple[dict, list]:
-    config = archived_execution or execution_config(max_requests=max_requests, timeout=timeout)
     # Hash before and after resolving fixtures so the plan never approves mixed bytes.
     before = _inputs(cases, model, root)
     producer = producer_identity(root)
-    current_cases = {case["id"]: case for case in load_cases(root)}
+    current_cases = {case["id"]: case for case in load_cases(root, model=model)}
     if any(case["id"] not in current_cases or current_cases[case["id"]] != case for case in cases):
         raise ConfigError("plan_drift", "selected case snapshots changed before freezing; create a new plan")
     plan = build_plan(cases, model=model, repeat=repeat, root=root)
     if service is not None and service.model_family != model:
         raise ConfigError("model_mismatch", "service model_family does not match plan")
-    if service is not None:
-        check_thinking_dialect(model, service, plan, cases, root)
+    wire = plan["contract_authority"]["stream_protocol"]
+    protocol = resolve_protocol(wire) if wire else None
+    config = archived_execution or execution_config(max_requests=max_requests, timeout=timeout, protocol=protocol)
+    if service is not None and protocol is not None:
+        protocol.validate_target(service.think_mode, plan["contract_authority"], cases)
     if service is not None and plan["request_budget"] > max_requests:
         raise ConfigError("request_budget_exceeded", f"plan needs {plan['request_budget']} requests; ceiling is {max_requests}")
     prepared = prepare_steps(plan, service, root, token_field=config["token_parameter"]) if service is not None else []
+    documents = req.load_documents(model, root=root)
+    problems = req.validate_documents(documents, list(current_cases.values()), root=root)
+    if problems:
+        raise ConfigError("requirements_invalid", problems[0]["message"], path=problems[0]["path"])
+    contract = identity(model, root, inputs=before)
     if before != _inputs(cases, model, root) or producer != producer_identity(root):
         raise ConfigError("plan_drift", "plan inputs changed during preparation; create a new plan")
-    documents = req.load_documents(model, root=root)
     selected_ids = {case["id"] for case in plan["cases"]}
-    plan.update(schema_version=5, kind="endpoint_plan", status="ready", producer=producer, inputs=before, retest=retest,
+    plan.update(schema_version=6, kind="endpoint_plan", status="ready", producer=producer, inputs=before, retest=retest,
+                contract=contract,
                 documents=[{"source": document["document"]["source"], "revision": document["document"]["revision"],
                             "path": document["_path"]} for document in documents],
                 items=req.items_for_plan(documents, selected_ids),
@@ -188,6 +161,8 @@ def _verify(plan: dict, service: ServiceAccess, root: Path | None, *, archived: 
         unsigned = {key: value for key, value in plan.items() if key != "plan_sha256"}
         if canonical_hash(unsigned) != plan["plan_sha256"]:
             raise ConfigError("plan_integrity_invalid", "plan hash differs from its content")
+        if plan["schema_version"] != 6:
+            raise ConfigError("plan_drift", "this archived plan predates contract binding; replan before execution")
         if plan["target"] is None:
             raise ConfigError("plan_target_required", "discovery-only plan cannot execute; plan again with --service-access")
         if not plan["executable"]:
@@ -199,7 +174,7 @@ def _verify(plan: dict, service: ServiceAccess, root: Path | None, *, archived: 
         for path, digest in plan["inputs"].items():
             if file_hash(safe_path(root, path)) != digest:
                 raise ConfigError("plan_drift", "case/profile/fixture inputs changed; create a new plan")
-        available = {case["id"]: case for case in load_cases(root)}
+        available = {case["id"]: case for case in load_cases(root, model=plan["model"])}
         ids = [case["id"] for case in plan["cases"]]
         if len(set(ids)) != len(ids) or any(id not in available for id in ids):
             raise ConfigError("plan_drift", "selected case ids changed")

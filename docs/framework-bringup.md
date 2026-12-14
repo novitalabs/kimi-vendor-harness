@@ -8,6 +8,11 @@ environments. Use the [README](../README.md) for installation and the
 
 ## 1. Establish the model contract before running endpoint gates
 
+Use the [contract guide](model-contracts.md) when introducing a new
+release, protocol or component adapter. A different engine or gateway for
+the same release changes the service binding. Keep the reviewed requirements
+and expected results constant across those targets.
+
 `profiles/kimi-k31-pro.yaml` is the **single ready profile**; this repository
 supports no other Kimi model. Its claims come from the vendor's K3.1 serving and
 streaming documents, so it carries the K3.1 token ids, effort range and defaults

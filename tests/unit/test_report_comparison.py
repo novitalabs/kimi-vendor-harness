@@ -47,6 +47,20 @@ def test_duplicate_unit_keys_are_not_comparable():
     assert compare(baseline, candidate)["status"] == "incomplete"
 
 
+def test_changed_contract_or_scenario_cannot_create_a_false_item_fix():
+    a, b = report("failed"), report("passed", digest="b"*64)
+    for r, status in [(a, "failed"), (b, "passed")]:
+        r["contract"] = {"vendor": "fixture", "release": "r1"}
+        r["items"] = [{"id": "row", "verdict": status, "witnesses": [{"case": "case"}]}]
+    assert compare(a, b)["item_delta"][0]["transition"] == "changed_evidence"
+    b["scenario_sha256"] = a["scenario_sha256"].copy()
+    assert compare(a, b)["item_delta"][0]["transition"] == "fixed"
+    b["contract"]["vendor"] = "other"
+    cross = compare(a, b)
+    assert cross["status"] == "incomplete"
+    assert cross["changes"][0]["transition"] == "not_comparable" and not cross["item_delta"]
+
+
 def test_explicit_candidate_scope_does_not_claim_untested_baseline_cases():
     baseline, candidate = report("failed"), report("passed")
     baseline["results"].append({**baseline["results"][0], "id": "other", "status": "passed"})

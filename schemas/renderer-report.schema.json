@@ -3,6 +3,7 @@
   "type":"object","additionalProperties":false,
   "required":["schema_version","kind","status","vectors","vectors_sha256","results","problems","stderr","endpoint_requests"],
   "properties":{
+    "contract":{"$ref":"contract.schema.json"},
     "schema_version":{"const":1},"kind":{"enum":["renderer_validation","renderer_report"]},
     "status":{"enum":["passed","failed","blocked","execution_invalid"]},
     "vectors":{"type":"string"},"vectors_sha256":{"type":["string","null"]},

@@ -1,14 +1,15 @@
 # kimi-agentic-harness
 
-A Kimi engine-facing capability and regression harness: tool calls, structured
-output, reasoning channels, SSE, usage, prompt/parser behavior and multi-turn
-state. It answers whether a **Kimi K3.1-Pro** deployment meets the vendor's
-engineering acceptance rules at the wire level. Accuracy scoring (KVV, OCRBench,
-MMMU Pro, Beam) and stress/SLA runs belong to their own environments and are only
-launched or referenced here, never reimplemented.
+A contract-driven acceptance and regression harness for model serving.
+Each [model contract](docs/model-contracts.md) selects the requirements,
+cases, wire protocol, component vectors and official suites for one model
+release. The same contract can be tested on different serving engines and
+gateway routes. Accuracy and stress suites retain their own scoring.
 
-The catalog has **144 endpoint cases** and exactly one profile, `kimi-k31-pro`
-(`status: ready`); no other Kimi model is supported. Default `smoke` is **9 cases
+**Kimi K3.1-Pro** is the only reviewed release shipped today. Run
+`kimi-harness contracts` to inspect registered contracts without sending
+traffic. The existing CLI and default key `kimi-k31-pro` remain in place.
+The K3.1 catalog has **144 endpoint cases**. Default `smoke` is **9 cases
 / 13 HTTP requests**. `--select all` plans **183 requests**. 54 cases are `opt_in`
 and additionally need `--allow-opt-in`.
 
@@ -189,6 +190,7 @@ official invocation.
 
 | Command | Purpose | Endpoint traffic |
 |---|---|---|
+| `contracts` | List model keys, releases, contract digests, protocols and bindings | None |
 | `plan` | Select cases, inspect requirements and budgets, freeze a target | None |
 | `lint` | Validate all cases or exact files/ids with source locations | None |
 | `doctor` | Verify local configuration, credential env and saved plan | None |

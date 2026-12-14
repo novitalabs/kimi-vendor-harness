@@ -6,7 +6,7 @@
                "plan_sha256", "observations_sha256", "runtime_id", "source", "trace_header", "items", "scope"],
   "properties": {
     "schema_version": {"const": 1}, "kind": {"const": "thinking_verification"},
-    "model": {"const": "kimi-k31-pro"}, "endpoint_requests": {"const": 0},
+    "model": {"type": "string"}, "contract": {"$ref": "contract.schema.json"}, "endpoint_requests": {"const": 0},
     "status": {"$ref": "#/$defs/status"}, "mandatory_status": {"$ref": "#/$defs/status"},
     "plan_sha256": {"$ref": "thinking-observations.schema.json#/$defs/hash"},
     "observations_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},

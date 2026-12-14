@@ -7,9 +7,9 @@ from typing import Sequence
 
 from .capability_runtime import run_plan
 from .case_catalog import catalog_view, lint_cases, load_cases
-from .config import ConfigError, ServiceAccess, canonical_hash, redact
+from .config import ConfigError, ServiceAccess, canonical_hash, redact, safe_path, workspace_root
 from .contracts import error_result, exit_code, issue, json_text, validate_contract
-from .parser_conformance import DEFAULT_VECTORS, run_adapter, validate_vectors
+from .parser_conformance import run_adapter, validate_vectors
 from .execution_plan import create_plan, load_plan, verify_plan
 from .renderer_conformance import run as run_renderer
 from .suite import (DEFAULT_TIMEOUT as DEFAULT_SUITE_TIMEOUT, load_suite_report,
@@ -18,6 +18,7 @@ from .component import describe as describe_components, run as run_component
 from .item_entry import render_entry
 from .requirements import validate_report as validate_requirements
 from .thinking_verification import verify_thinking
+from .model_contract import DEFAULT_MODEL, catalog as contract_catalog, check_key, identity, load_profile
 from .report_comparison import compare, load_report, failed_ids
 
 
@@ -30,10 +31,11 @@ class ArgumentParser(argparse.ArgumentParser):
 
 
 def parser() -> argparse.ArgumentParser:
-    root = ArgumentParser(prog="kimi-harness", description="Kimi capability and regression tests")
+    root = ArgumentParser(prog="kimi-harness", description="Model contract acceptance and regression tests")
     commands = root.add_subparsers(dest="command", required=True)
+    commands.add_parser("contracts", help="list registered model contracts and their bindings (offline)")
     plan = commands.add_parser("plan", help="inspect cases and request budgets (no traffic)")
-    plan.add_argument("--model", default="kimi-k31-pro")
+    plan.add_argument("--model", help="model contract key. Defaults to the target or " + DEFAULT_MODEL)
     plan.add_argument("--select", action="append", help="union of ids, paths, globs or tag:/component:/role:/stage: selectors")
     plan.add_argument("--filter", action="append", help="AND refinement of the selected union")
     plan.add_argument("--exclude", action="append", help="subtract matching cases")
@@ -46,6 +48,7 @@ def parser() -> argparse.ArgumentParser:
     plan.add_argument("--timeout", type=float, default=120, help="freeze wall-clock seconds per HTTP request")
 
     lint = commands.add_parser("lint", help="validate case files/ids offline; no service or model required")
+    lint.add_argument("--model", default=DEFAULT_MODEL)
     lint.add_argument("--file", action="append", help="repository-relative eval/<stage>/cases.jsonl; default full catalog")
     lint.add_argument("--id", action="append", help="validate exact case id within file/catalog scope")
 
@@ -72,18 +75,19 @@ def parser() -> argparse.ArgumentParser:
     items = commands.add_parser("items", help="official acceptance item registries; zero traffic")
     items_sub = items.add_subparsers(dest="items_command", required=True)
     items_validate = items_sub.add_parser("validate", help="validate every registry against the case catalog")
-    items_validate.add_argument("--model", default="kimi-k31-pro")
+    items_validate.add_argument("--model", default=DEFAULT_MODEL)
     verify = items_sub.add_parser("verify-thinking", help="replay saved thinking evidence offline, without endpoint traffic")
     verify.add_argument("--run-dir", type=Path, required=True, help="run directory with the frozen plan, report and receipts")
     verify.add_argument("--observations", type=Path, help="independent model-input measurements from the same request traces")
     items_entry = items_sub.add_parser("entry", help="print an external suite's entry point; never runs it")
-    items_entry.add_argument("--model", default="kimi-k31-pro")
+    items_entry.add_argument("--model")
     items_entry.add_argument("--item", action="append", required=True, help="item id (repeatable)")
     items_entry.add_argument("--service-access", type=Path)
 
     suite = commands.add_parser("suite", help="run a vendor-owned acceptance suite from a pinned checkout")
     suite_sub = suite.add_subparsers(dest="suite_command", required=True)
-    suite_sub.add_parser("list", help="list the official suites and their official counts")
+    suite_list = suite_sub.add_parser("list", help="list the official suites and their official counts")
+    suite_list.add_argument("--model", default=DEFAULT_MODEL)
     suite_run = suite_sub.add_parser("run", help="invoke one official suite and compare its counts")
     suite_run.add_argument("--suite", required=True)
     suite_run.add_argument("--checkout", type=Path, required=True, help="vendor suite repository root")
@@ -99,9 +103,11 @@ def parser() -> argparse.ArgumentParser:
 
     component = commands.add_parser("component", help="offline component boundaries; zero endpoint traffic")
     component_sub = component.add_subparsers(dest="component_command", required=True)
-    component_sub.add_parser("list", help="list boundaries and their golden provenance")
+    component_list = component_sub.add_parser("list", help="list boundaries and their golden provenance")
+    component_list.add_argument("--model", default=DEFAULT_MODEL)
     for action in ("validate", "run"):
         entry = component_sub.add_parser(action)
+        entry.add_argument("--model", default=DEFAULT_MODEL)
         entry.add_argument("--boundary", required=True)
         entry.add_argument("--vectors", type=Path, help="override the bundled golden file")
         if action == "run":
@@ -111,15 +117,18 @@ def parser() -> argparse.ArgumentParser:
     conformance = commands.add_parser("parser", help="offline parser-vector validation and adapter execution")
     sub = conformance.add_subparsers(dest="parser_command", required=True)
     validate = sub.add_parser("validate", help="validate vector files only; no adapter or endpoint")
-    validate.add_argument("--vectors", type=Path, default=DEFAULT_VECTORS)
+    validate.add_argument("--model", default=DEFAULT_MODEL)
+    validate.add_argument("--vectors", type=Path)
     adapter = sub.add_parser("run", help="run vectors through a framework-supplied adapter (no endpoint)")
-    adapter.add_argument("--vectors", type=Path, default=DEFAULT_VECTORS)
+    adapter.add_argument("--model", default=DEFAULT_MODEL)
+    adapter.add_argument("--vectors", type=Path)
     adapter.add_argument("--adapter", required=True, help="executable command consuming/emitting JSONL")
     adapter.add_argument("--timeout", type=float, default=30.0, help="total adapter wall-clock seconds")
     renderer = commands.add_parser("renderer", help="offline checkpoint-golden token-id validation/parity")
     renderer_sub = renderer.add_subparsers(dest="renderer_command", required=True)
     for action in ("validate", "run"):
         entry = renderer_sub.add_parser(action)
+        entry.add_argument("--model", default=DEFAULT_MODEL)
         entry.add_argument("--vectors", required=True, type=Path, help="provenance-pinned JSONL goldens supplied by the developer")
         if action == "run":
             entry.add_argument("--adapter", required=True)
@@ -129,6 +138,15 @@ def parser() -> argparse.ArgumentParser:
     comparison.add_argument("--candidate", required=True, type=Path)
     comparison.add_argument("--scope", choices=("all", "candidate"), default="all", help="candidate compares only retested case ids; other baseline cases stay not_retested")
     return root
+
+
+def _selected_model(explicit: str | None, service: ServiceAccess | None) -> str:
+    if service is None:
+        return explicit or DEFAULT_MODEL
+    selected = check_key(service.model_family)
+    if (explicit is not None and explicit != selected) or not (workspace_root() / "profiles" / f"{selected}.yaml").is_file():
+        raise ConfigError("model_mismatch", "target must select a registered, matching model contract")
+    return selected
 
 
 def _saved_plan(args, service: ServiceAccess) -> dict:
@@ -169,7 +187,9 @@ def _items_summary_rows(plan: dict) -> list[str]:
 
 
 def _summary(plan: dict) -> str:
+    c = plan["contract"]
     lines = [f"Model: {plan['model']} ({plan['profile_status']})",
+             f"Contract: {c['vendor']}/{c['release']} @ {c['revision']} | {c['protocol']} | {c['sha256']}",
              f"Cases: {len(plan['cases'])}; requests: {plan['request_budget']}; output-token ceiling: {plan['max_output_tokens_budget']}",
              f"Repeat: {plan['repeat']}; concurrency: {plan['concurrency']}; retries: {plan['retries']}",
              "Target-bound executable plan." if plan["executable"] else "Not executable: bind a target and resolve unknown requirements.",
@@ -195,17 +215,29 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         args = parser().parse_args(argv)
         command = args.command + (" " + args.parser_command if args.command == "parser" else " " + args.renderer_command if args.command == "renderer" else "")
-        if args.command == "parser":
+        if args.command in {"parser", "renderer"}:
+            key = {"parser": "parse", "renderer": "render"}[args.command]
+            bindings = load_profile(args.model)["contract"]["components"]
+            if key not in bindings:
+                raise ConfigError("component_boundary_unknown", f"{key} is not registered for {args.model}")
+            if key == "parse" and not args.vectors:
+                args.vectors = safe_path(workspace_root(), bindings[key])
+        if args.command == "contracts":
+            output = contract_catalog()
+            validate_contract(output, "contract-catalog.schema.json")
+        elif args.command == "parser":
             output = validate_vectors(args.vectors) if args.parser_command == "validate" else run_adapter(args.vectors, args.adapter, timeout=args.timeout)
+            output["contract"] = identity(args.model)
             validate_contract(output, "parser-report.schema.json")
         elif args.command == "renderer":
             output = run_renderer(args.vectors, getattr(args, "adapter", None), getattr(args, "timeout", 30))
+            output["contract"] = identity(args.model)
             validate_contract(output, "renderer-report.schema.json")
         elif args.command == "compare":
             output = compare(load_report(args.baseline), load_report(args.candidate), scope=args.scope)
             validate_contract(output, "comparison.schema.json")
         elif args.command == "lint":
-            output = lint_cases(files=args.file, ids=args.id)
+            output = lint_cases(model=args.model, files=args.file, ids=args.id)
             validate_contract(output, "lint.schema.json")
         elif args.command == "items":
             if args.items_command == "verify-thinking":
@@ -213,7 +245,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 validate_contract(output, "thinking-verification.schema.json")
             elif args.items_command == "entry":
                 service = ServiceAccess.load(args.service_access) if args.service_access else None
-                output, text = render_entry(args.model, ["item:" + value for value in args.item], service)
+                model = _selected_model(args.model, service)
+                output, text = render_entry(model, ["item:" + value for value in args.item], service)
                 validate_contract(output, "item-entry.schema.json")
                 text = text or json_text(output)
             else:
@@ -222,7 +255,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "suite":
             if args.suite_command == "list":
                 output = {"schema_version": 1, "kind": "official_suite_catalog", "status": "ready",
-                          "endpoint_requests": 0, "suites": suite_rows(),
+                          "endpoint_requests": 0, "suites": suite_rows(args.model), "model": args.model,
                           "warning": "Official suites run from their own checkout and own their traffic; "
                                      "this repository only reads their counts."}
                 validate_contract(output, "official-suite-catalog.schema.json")
@@ -238,20 +271,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "component":
             if args.component_command == "list":
                 output = {"schema_version": 1, "kind": "component_catalog", "status": "ready",
-                          "endpoint_requests": 0, "boundaries": describe_components(),
+                          "endpoint_requests": 0, "boundaries": describe_components(args.model), "model": args.model,
                           "warning": "Offline component boundaries only; endpoint behaviour needs a run."}
                 validate_contract(output, "component-catalog.schema.json")
             else:
                 output = run_component(args.boundary, args.vectors, getattr(args, "adapter", None),
-                                       getattr(args, "timeout", 30))
+                                       getattr(args, "timeout", 30), model=args.model)
                 validate_contract(output, "component-report.schema.json")
         elif args.command == "plan":
+            service = ServiceAccess.load(args.service_access) if args.service_access else None
+            model = _selected_model(args.model, service)
             retest = None
             if args.failed_from:
                 if args.select or args.filter or args.exclude:
                     raise ConfigError("arguments_invalid", "--failed-from cannot be combined with select/filter/exclude")
                 previous = load_report(args.failed_from)
-                if previous["model"] != args.model:
+                if previous["model"] != model or (previous.get("contract") and previous["contract"] != identity(model)):
                     raise ConfigError("model_mismatch", "failed report model differs; do not silently migrate test specifications")
                 if args.repeat is None:
                     raise ConfigError("retest_repeat_required", "review baseline repeat and supply --repeat explicitly; no plan generated",
@@ -259,15 +294,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.select = failed_ids(previous)
                 if not args.select:
                     raise ConfigError("retest_empty", "report has no failed/inconclusive/not-run scenarios; no plan generated")
-                known_ids = {case["id"] for case in load_cases()}
+                known_ids = {case["id"] for case in load_cases(model=model)}
                 if not set(args.select) <= known_ids:
                     raise ConfigError("retest_case_unknown", "report references case ids absent from the current catalog; review before replanning")
                 retest = {"baseline_report_sha256": canonical_hash(previous), "baseline_repeat": previous["repeat"],
                           "repeat_changed": args.repeat != previous["repeat"], "case_ids": args.select,
                           "baseline_units": sum(row["id"] in args.select for row in previous["results"]),
                           "warning": "New plan, not permission or retry. Review remaining budget. Different repeat/spec/coverage is not comparable; use compare --scope candidate only for explicit subset retests."}
-            service = ServiceAccess.load(args.service_access) if args.service_access else None
-            plan = create_plan(model=args.model, selectors=args.select, filters=args.filter, excludes=args.exclude, repeat=args.repeat if args.repeat is not None else 1,
+            plan = create_plan(model=model, selectors=args.select, filters=args.filter, excludes=args.exclude, repeat=args.repeat if args.repeat is not None else 1,
                                service=service, max_requests=args.max_requests, timeout=args.timeout, retest=retest)
             if args.format == "catalog":
                 output = catalog_view(plan)
@@ -292,7 +326,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.plan:
                 plan = _saved_plan(args, access)
             else:
-                plan = create_plan(model=args.model or "kimi-k31-pro", selectors=args.select,
+                plan = create_plan(model=_selected_model(args.model, access), selectors=args.select,
                                    repeat=args.repeat if args.repeat is not None else 1,
                                    service=access, max_requests=args.max_requests if args.max_requests is not None else 32,
                                    timeout=args.timeout if args.timeout is not None else 120)
@@ -313,7 +347,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 plan = _saved_plan(args, access)
             else:
                 access = ServiceAccess.load(args.service_access) if args.service_access else None
-                plan = create_plan(model=args.model or "kimi-k31-pro", selectors=args.select, service=access,
+                plan = create_plan(model=_selected_model(args.model, access), selectors=args.select, service=access,
                                    max_requests=args.max_requests if args.max_requests is not None else 32)
                 if access:
                     secret = access.credential()

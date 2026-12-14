@@ -16,7 +16,7 @@ def scenario_identity(case: dict, plan: dict) -> str:
             value["fixture_sha256"] = plan.get("inputs", {}).get(value.pop("request_fixture"))
         steps.append(value)
     contract = {key: case.get(key) for key in ("id", "modes", "max_output_tokens", "role", "stage", "obligation", "required_features", "missing_requirements")}
-    contract.update(steps=steps, model=plan["model"], profile_sha256=plan.get("profile_sha256"),
+    contract.update(steps=steps, model=plan["model"], contract=plan.get("contract"), profile_sha256=plan.get("profile_sha256"),
                     token_parameter=plan.get("execution", {}).get("token_parameter"),
                     think_mode=(plan.get("target") or {}).get("think_mode"), producer=plan.get("producer"))
     return canonical_hash(contract)
@@ -65,6 +65,20 @@ def _engine(report: dict) -> dict:
             for entry in declared or []}
 
 
+def same_contract(baseline: dict, candidate: dict) -> bool:
+    # Two legacy reports retain their former behavior. A new report must
+    # never inherit a legacy verdict or an unrelated vendor's local ids.
+    return (baseline.get("model") == candidate.get("model")
+            and (baseline.get("target") or {}).get("think_mode") == (candidate.get("target") or {}).get("think_mode")
+            and baseline.get("contract") == candidate.get("contract"))
+
+
+def _target(report: dict) -> dict:
+    target = report.get("target") or {}
+    return {k: target[k] for k in ("engine", "engine_version", "gateway", "served_model", "deployment_id", "runtime_id")
+            if target.get(k)}
+
+
 def target_delta(baseline: dict, candidate: dict) -> dict:
     """Build provenance across two runs.
 
@@ -73,6 +87,11 @@ def target_delta(baseline: dict, candidate: dict) -> dict:
     unpinned revision must not read as "same build".
     """
     before, after = _engine(baseline), _engine(candidate)
+    targets = {"baseline_target": _target(baseline), "candidate_target": _target(candidate)}
+    if not same_contract(baseline, candidate):
+        return {**targets, "comparable": False, "engine": {"baseline": before, "candidate": after},
+                "changed": [], "unpinned": [], "engine_unknown": not before and not after,
+                "warning": "Different or missing contract identity. No fixes or regressions can be inferred."}
     changed, unpinned = [], []
     for repo in sorted(set(before) | set(after)):
         left, right = before.get(repo, {}), after.get(repo, {})
@@ -84,17 +103,34 @@ def target_delta(baseline: dict, candidate: dict) -> dict:
             if not value.get("commit"):
                 unpinned.append({"repo": repo, "side": side})
     if not before and not after:
-        return {"comparable": True, "engine": {"baseline": {}, "candidate": {}},
+        return {**targets, "comparable": True, "engine": {"baseline": {}, "candidate": {}},
                 "changed": [], "unpinned": [], "engine_unknown": True,
-                "warning": "Neither report declares an engine revision; build identity is unknown."}
-    return {"comparable": True, "engine": {"baseline": before, "candidate": after},
+                "warning": "Neither report declares an engine source revision. Target labels are caller-supplied."}
+    return {**targets, "comparable": True, "engine": {"baseline": before, "candidate": after},
             "changed": changed, "unpinned": unpinned, "engine_unknown": False,
             "warning": ("Same specification, different build: a fix or regression may be attributed to the engine change."
                         if changed else "No declared engine change between the two runs.")}
 
 
+def _same_item_evidence(baseline: dict, candidate: dict, left: dict, right: dict) -> bool:
+    """An unchanged row id alone cannot prove the same checks were run."""
+    if not baseline.get("contract"):
+        return True  # Preserve historical comparison semantics for two legacy reports.
+    if left.get("suite") or right.get("suite"):
+        a, b = left.get("suite") or {}, right.get("suite") or {}
+        return bool(a.get("revision")) and all(a.get(k) == b.get(k) for k in ("suite", "revision", "mode"))
+    witnesses = {w["case"] for w in left.get("witnesses", [])}
+    return (witnesses == {w["case"] for w in right.get("witnesses", [])}
+            and baseline.get("repeat") == candidate.get("repeat")
+            and all(baseline.get("scenario_sha256", {}).get(key)
+                    and baseline["scenario_sha256"][key] == candidate.get("scenario_sha256", {}).get(key)
+                    for key in witnesses))
+
+
 def item_delta(baseline: dict, candidate: dict) -> list[dict]:
     """Requirement-row movement, listed so a partial fix is not read as a fix."""
+    if not same_contract(baseline, candidate):
+        return []
     before = {row["id"]: row for row in baseline.get("items") or []}
     after = {row["id"]: row for row in candidate.get("items") or []}
     rows = []
@@ -102,9 +138,12 @@ def item_delta(baseline: dict, candidate: dict) -> list[dict]:
         left, right = before[item_id].get("verdict"), after[item_id].get("verdict")
         if left == right:
             continue
+        # A changed case (or a different witness subset) cannot establish a
+        # fix merely because the local requirement id is still the same.
+        comparable = _same_item_evidence(baseline, candidate, before[item_id], after[item_id])
         rows.append({"id": item_id, "before": left, "after": right,
-                     "transition": "fixed" if left == "failed" and right == "passed"
-                     else "regressed" if left in {"passed", "observed"} and right == "failed"
+                     "transition": "fixed" if comparable and left == "failed" and right == "passed"
+                     else "regressed" if comparable and left in {"passed", "observed"} and right == "failed"
                      else "changed_evidence"})
     return rows
 
@@ -123,7 +162,8 @@ def compare(baseline: dict, candidate: dict, *, scope: str = "all") -> dict:
         indexed_a, indexed_b = {unit_key(row): row for row in a}, {unit_key(row): row for row in b}
         coordinates_valid = all(all(type(row.get(key)) is int and row[key] >= 0 for key in ("repeat", "group", "step"))
                                 and row.get("mode") in {"stream", "nonstream"} for row in [*a, *b])
-        comparable = (bool(a and b) and coordinates_valid and len(indexed_a) == len(a) and len(indexed_b) == len(b)
+        comparable = (same_contract(baseline, candidate) and bool(a and b) and coordinates_valid
+                      and len(indexed_a) == len(a) and len(indexed_b) == len(b)
                       and indexed_a.keys() == indexed_b.keys()
                       and baseline.get("scenario_sha256", {}).get(id) is not None
                       and baseline["scenario_sha256"][id] == candidate.get("scenario_sha256", {}).get(id))

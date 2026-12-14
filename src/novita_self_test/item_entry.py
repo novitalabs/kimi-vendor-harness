@@ -15,6 +15,7 @@ from typing import Any
 
 from .config import ConfigError, ServiceAccess, find_secret, redact, workspace_root
 from .requirements import load_documents
+from .model_contract import load_profile
 
 
 def entry_rows(model: str, selectors: list[str] | None, *, root: Path | None = None) -> list[dict[str, Any]]:
@@ -43,14 +44,20 @@ def entry_rows(model: str, selectors: list[str] | None, *, root: Path | None = N
 def render_entry(model: str, selectors: list[str] | None, service: ServiceAccess | None, *,
                  root: Path | None = None) -> dict[str, Any]:
     root = (root or workspace_root()).resolve()
+    if service is not None and service.model_family != model:
+        raise ConfigError("model_mismatch", "external entry and service select different contracts")
+    suites = load_profile(model, root)["contract"]["suites"]
     rows = entry_rows(model, selectors, root=root)
     problems = []
     rendered = []
     for row in rows:
         command = None
-        if service is not None:
+        method = row.get("method") or ""
+        if method.startswith("KVV:") and method[4:] not in suites:
+            raise ConfigError("official_suite_unknown", "suite is not registered for this contract")
+        if service is not None and suites:
             command = build_command(row, service, root)
-        elif row["method"]:
+        elif service is None and row["method"]:
             problems.append({"code": "entry_service_access_required",
                              "message": "pass --service-access to resolve the command",
                              "expected": None, "actual": None, "path": ["items", row["id"]]})
@@ -66,7 +73,7 @@ def render_entry(model: str, selectors: list[str] | None, service: ServiceAccess
                  "KIMI_VENDOR_API_KEY": f"<- environment variable {service.api_key_env}",
                  "HARBOR_MODEL": "<- 'kimi/' + served_model",
                  "KIMI_MODEL_THINKING_KEEP": "all",
-                 "KVV_CHECKOUT": "<- Kimi-Vendor-Verifier checkout; see sources/provenance.yaml"} if service else {}),
+                 "KVV_CHECKOUT": "<- Kimi-Vendor-Verifier checkout; see sources/provenance.yaml"} if service and suites else {}),
         "warning": "Printed only. This repository does not execute, parse or score this entry; "
                    "the suite's own result is the result.",
     }), text

@@ -17,8 +17,8 @@ means adding a file **and** listing it in `documents`.
 
 ## Rules that are not negotiable
 
-1. **One item per official row, named by acceptance family.** Two families only,
-   and the family is decided by what the row is:
+1. **One item per official row.** The [model profile](model-contracts.md)
+   selects the case files and provenance registry. Kimi uses two families.
    - an engineering row is `工程验收<n>`, numbered across all documents in
      `index.yaml` order. Numbers are **append-only**: a new row takes the next
      free number, never the slot its position suggests, because renumbering
@@ -45,7 +45,7 @@ means adding a file **and** listing it in `documents`.
 
 | field | required | meaning |
 |---|---|---|
-| `id` | yes | the document's row number or section id; unique across all documents |
+| `id` | yes | stable local identifier unique across the documents of one model contract. Kimi uses the two families above. Other contracts may use dotted local ids |
 | `source` | yes | copied locator |
 | `requirement` | yes | copied requirement text |
 | `group` | yes | `feature`, `precision`, or `operations` |

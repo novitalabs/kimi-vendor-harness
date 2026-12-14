@@ -5,6 +5,7 @@
   "required": [
     "schema_version",
     "model_id",
+    "contract",
     "family",
     "status",
     "features",
@@ -14,7 +15,29 @@
   ],
   "properties": {
     "schema_version": {
-      "const": 2
+      "const": 3
+    },
+    "contract": {
+      "type": "object", "additionalProperties": false,
+      "required": ["vendor", "release", "revision", "case_files", "provenance", "components", "suites"],
+      "properties": {
+        "vendor": {"$ref": "#/$defs/key"},
+        "release": {"$ref": "#/$defs/key"},
+        "revision": {"$ref": "#/$defs/key"},
+        "provenance": {"type": "string", "pattern": "^sources/([a-zA-Z0-9_-]+/)*[a-zA-Z0-9_.-]+[.]yaml$"},
+        "case_files": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^eval/([a-zA-Z0-9_-]+/)+cases[.]jsonl$"}
+        },
+        "components": {
+          "type": "object",
+          "propertyNames": {"enum": ["render", "parse", "normalize", "thinking", "constrain", "assemble", "usage"]},
+          "properties": {"render": {"type": "null"}},
+          "additionalProperties": {"type": "string", "pattern": "^(components|eval)/([a-zA-Z0-9_-]+/)+[a-zA-Z0-9_.-]+[.]jsonl$"}
+        },
+        "suites": {"type": "array", "uniqueItems": true, "items": {"enum": ["k3-features", "prompt-tokens", "params", "tool-call-json-schema"]}},
+        "thinking_items": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+      }
     },
     "model_id": {
       "type": "string",
@@ -81,8 +104,8 @@
         },
         "stream_protocol": {
           "enum": [
-            "kimi-stream-244",
             "kimi-stream-k31",
+            "openai-chat-v1",
             null
           ]
         },
@@ -95,6 +118,7 @@
         "thinking_dialect": {
           "enum": [
             "anthropic",
+            "none",
             "opensource",
             "either"
           ]
@@ -109,6 +133,7 @@
     }
   },
   "$defs": {
+    "key": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$"},
     "claim": {
       "type": "object",
       "additionalProperties": false,

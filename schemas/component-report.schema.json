@@ -6,6 +6,8 @@
   "required": ["schema_version", "kind", "status", "boundary", "stage", "vectors", "vectors_sha256",
                "vector_count", "results", "problems", "stderr", "endpoint_requests", "warning"],
   "properties": {
+    "model": {"type": "string"},
+    "contract": {"$ref": "contract.schema.json"},
     "schema_version": {"const": 1},
     "kind": {"enum": ["component_validation", "component_report"]},
     "status": {"enum": ["passed", "failed", "blocked", "execution_invalid"]},

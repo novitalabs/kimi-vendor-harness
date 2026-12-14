@@ -28,31 +28,25 @@ from .config import (
 )
 from .contracts import issue, oracle_validator, validate_contract
 from .execution_plan import verify_plan
+from .model_contract import load_profile
 from .item_rollup import item_summary
 from .report_comparison import scenario_identity
 from .request_preparation import MAX_RESPONSE_BYTES, prepare_steps, token_parameter
 from .scenario_binding import bind_request
 from .stream_checks import check_stream
+from .protocols import KIMI, ChatProtocol, resolve_protocol
 from .target_contract import gate_summary
 from .wire_issue import WireIssue
 
-MARKERS = ("<|open|>", "<|close|>", "<|sep|>", "<|end_of_msg|>")
 FINISH_REASONS = {"stop", "length", "tool_calls", "content_filter"}
-# Legal wire values that mean the generation ended abnormally. They are not a
-# contract pass: the caller must treat the run as inconclusive.
-ABNORMAL_FINISH_REASONS = {
-    "unexpected_state", "malformed_byte_sequence", "engine_overloaded",
-    "server_interrupted", "repeat", "unknown",
-}
 SAFE_HEADERS = {
     "content-type", "date", "server", "traceparent", "x-request-id", "x-trace-id",
-    "msh-request-id", "x-msh-trace-id", "x-moongate-request-id", "x-msh-providerdeployid",
-    "x-msh-usage-prompt-tokens", "x-msh-usage-cached-tokens",
 }
 
 
-def safe_response_headers(headers: dict[str, str]) -> dict[str, str]:
-    return {key.lower(): value for key, value in headers.items() if key.lower() in SAFE_HEADERS}
+def safe_response_headers(headers: dict[str, str], protocol: ChatProtocol = KIMI) -> dict[str, str]:
+    allowed = SAFE_HEADERS | protocol.response_headers
+    return {key.lower(): value for key, value in headers.items() if key.lower() in allowed}
 
 
 def _suspect_text(value: str) -> bool:
@@ -214,7 +208,7 @@ def _primary(reply: Reply) -> None:
 
 
 def parse_reply(status: int, text: str, *, stream: bool, headers: dict[str, str] | None = None,
-                n: int = 1) -> Reply:
+                n: int = 1, protocol: ChatProtocol = KIMI) -> Reply:
     reply = Reply(status, text, headers=headers or {})
     if status != 200:
         return reply
@@ -239,10 +233,11 @@ def parse_reply(status: int, text: str, *, stream: bool, headers: dict[str, str]
                 slot = reply.alternatives[index] = {"index": index, "role_seen": True, "frames": 1, "finish_count": 0,
                                                     "content": "", "reasoning": "", "calls": [], "finish_reason": None}
                 slot["content"] = _text(message.get("content"), "content", reply.errors)
-                slot["reasoning"] = _text(message.get("reasoning_content"), "reasoning_content", reply.errors)
+                if field := protocol.reasoning_field:
+                    slot["reasoning"] = _text(message.get(field), field, reply.errors)
                 if choice.get("usage") is not None:
                     slot["usage"] = choice["usage"]
-                if message.get("reasoning"):
+                if protocol.reasoning_field and message.get("reasoning"):
                     # vLLM's native serializer writes `reasoning`. It is not the
                     # contract field; keep the name for the failure message.
                     reply.misplaced_reasoning = "reasoning"
@@ -315,10 +310,12 @@ def parse_reply(status: int, text: str, *, stream: bool, headers: dict[str, str]
                 slot["role_seen"] = slot["role_seen"] or delta.get("role") == "assistant"
                 slot["frames"] += 1
                 slot["content"] += _text(delta.get("content"), "delta.content", reply.errors)
-                slot["reasoning"] += _text(delta.get("reasoning_content"), "delta.reasoning_content", reply.errors)
-                if delta.get("reasoning"):
-                    reply.misplaced_reasoning = "reasoning"
-                if sum(bool(delta.get(key)) for key in ("content", "reasoning_content", "tool_calls")) > 1:
+                field = protocol.reasoning_field
+                if field:
+                    slot["reasoning"] += _text(delta.get(field), f"delta.{field}", reply.errors)
+                    if delta.get("reasoning"):
+                        reply.misplaced_reasoning = "reasoning"
+                if field and sum(bool(delta.get(k)) for k in ("content", field, "tool_calls")) > 1:
                     reply.errors.append(WireIssue("stream_channels_overlap", "stream channels overlap in one delta"))
                 if "finish_reason" not in choice:
                     reply.errors.append(WireIssue("stream_finish_field_missing", "stream choice missing finish_reason"))
@@ -418,7 +415,7 @@ def _assert_tool_arguments(call, expect, index, selected, add):
 
 
 def assert_reply(reply: Reply, expect: dict[str, Any], previous: list[Reply], *,
-                 request: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+                 request: dict[str, Any] | None = None, protocol: ChatProtocol = KIMI) -> list[dict[str, Any]]:
     """Assert one reply against one expectation, or against a set of outcomes.
 
     Some official rows accept more than one legal outcome (P0.16 lets a vendor
@@ -428,8 +425,8 @@ def assert_reply(reply: Reply, expect: dict[str, Any], previous: list[Reply], *,
     """
     alternatives = expect.get("any_of")
     if not alternatives:
-        return _assert_expectation(reply, expect, previous, request=request)
-    attempts = [_assert_expectation(reply, branch, previous, request=request) for branch in alternatives]
+        return _assert_expectation(reply, expect, previous, request=request, protocol=protocol)
+    attempts = [_assert_expectation(reply, branch, previous, request=request, protocol=protocol) for branch in alternatives]
     if any(not problems for problems in attempts):
         reply.matched_alternative = next(index for index, problems in enumerate(attempts) if not problems)
         return []
@@ -443,7 +440,7 @@ def assert_reply(reply: Reply, expect: dict[str, Any], previous: list[Reply], *,
                   actual={"closest": best, "attempts": len(attempts)}, path=["expect", "any_of"]), *attempts[best]]
 
 
-def _assert_multi_candidate(reply: Reply, count: int, add) -> None:
+def _assert_multi_candidate(reply: Reply, count: int, add, protocol: ChatProtocol) -> None:
     """Official P0.16 structural rule: every candidate runs a whole sequence.
 
     Only structure is checked. Content length is a generation property, not a
@@ -464,9 +461,9 @@ def _assert_multi_candidate(reply: Reply, count: int, add) -> None:
         if finishes != 1:
             add("multi_candidate_finish_invalid", "each candidate needs exactly one finish frame",
                 1, finishes, [*path, "finish_reason"])
-        elif slot.get("finish_reason") not in FINISH_REASONS | ABNORMAL_FINISH_REASONS:
+        elif slot.get("finish_reason") not in FINISH_REASONS | protocol.abnormal_endings:
             add("multi_candidate_finish_invalid", "candidate finish reason is outside the protocol",
-                sorted(FINISH_REASONS | ABNORMAL_FINISH_REASONS), slot.get("finish_reason"),
+                sorted(FINISH_REASONS | protocol.abnormal_endings), slot.get("finish_reason"),
                 [*path, "finish_reason"])
 
 
@@ -480,7 +477,7 @@ def _identifies_parameter(error: dict, parameter: str) -> bool:
 
 
 def _assert_expectation(reply: Reply, expect: dict[str, Any], previous: list[Reply], *,
-                        request: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+                        request: dict[str, Any] | None = None, protocol: ChatProtocol = KIMI) -> list[dict[str, Any]]:
     problems = [issue("response_incomplete" if error.category == "incomplete" else "response_invalid", error.message,
                       actual={"code": error.code, "category": error.category}, path=["response", "errors", index])
                 for index, error in enumerate(reply.errors)]
@@ -521,11 +518,11 @@ def _assert_expectation(reply: Reply, expect: dict[str, Any], previous: list[Rep
     if reply.status != 200:
         return problems
     if candidates := expect.get("multi_candidate"):
-        _assert_multi_candidate(reply, candidates["n"], add)
+        _assert_multi_candidate(reply, candidates["n"], add, protocol)
         return problems
-    if reply.finish_reason is not None and reply.finish_reason not in FINISH_REASONS | ABNORMAL_FINISH_REASONS:
-        add("finish_reason_invalid", "finish reason is outside the selected protocol", sorted(FINISH_REASONS | ABNORMAL_FINISH_REASONS), reply.finish_reason)
-    if reply.finish_reason in ABNORMAL_FINISH_REASONS:
+    if reply.finish_reason is not None and reply.finish_reason not in FINISH_REASONS | protocol.abnormal_endings:
+        add("finish_reason_invalid", "finish reason is outside the selected protocol", sorted(FINISH_REASONS | protocol.abnormal_endings), reply.finish_reason)
+    if reply.finish_reason in protocol.abnormal_endings:
         add("generation_interrupted", "wire ended with an abnormal finish reason; the contract is inconclusive", None, reply.finish_reason)
     for label, value in (("content", reply.content), ("reasoning_content", reply.reasoning)):
         if _suspect_text(value):
@@ -543,7 +540,7 @@ def _assert_expectation(reply: Reply, expect: dict[str, Any], previous: list[Rep
         problems.extend(check_stream(reply.chunks, reply.calls, request, stream_checks,
                                      complete=not uncertain and not reply.incomplete, done=reply.done,
                                      tool_choice_finished=tool_choice_finished))
-    if expect.get("no_marker_leak") and any(marker in reply.content for marker in MARKERS):
+    if expect.get("no_marker_leak") and any(marker in reply.content for marker in protocol.markers):
         add("marker_leaked", "structural marker leaked into content")
     if expect.get("reasoning") is False and (reply.reasoning or reply.misplaced_reasoning):
         add("reasoning_presence_mismatch", "disabled reasoning was emitted", False, True)
@@ -668,7 +665,8 @@ def _assert_expectation(reply: Reply, expect: dict[str, Any], previous: list[Rep
 
 
 class CapabilityClient:
-    def __init__(self, service: ServiceAccess, *, timeout: float = 120):
+    def __init__(self, service: ServiceAccess, *, timeout: float = 120, protocol: ChatProtocol = KIMI):
+        self.protocol = protocol
         self.service = service
         self.timeout = timeout
 
@@ -694,11 +692,11 @@ class CapabilityClient:
                         headers["Content-Encoding"] = "gzip"
                         headers["Content-Type"] = "application/json"
                         body = {"content": gzip.compress(json.dumps(request).encode("utf-8"))}
-                    async with client.stream("POST", self.service.base_url + "/chat/completions",
+                    async with client.stream("POST", self.service.base_url + self.protocol.endpoint,
                                              headers=headers, **body) as response:
                         status = response.status_code
                         reply_http_version = response.http_version
-                        headers = safe_response_headers(dict(response.headers))
+                        headers = safe_response_headers(dict(response.headers), self.protocol)
                         async for chunk in response.aiter_bytes():
                             if first_byte is None:
                                 first_byte = time.monotonic() - start_clock
@@ -718,7 +716,7 @@ class CapabilityClient:
         requested = request.get("n")
         count = requested if type(requested) is int and requested >= 1 else 1
         reply = parse_reply(status, text, stream=bool(request.get("stream")), headers=headers,
-                            n=count) if status is not None else Reply(None)
+                            n=count, protocol=self.protocol) if status is not None else Reply(None)
         reply.http_version = reply_http_version
         reply.raw_bytes_sha256 = hashlib.sha256(data).hexdigest()
         reply.invalid_utf8 = invalid_utf8
@@ -733,7 +731,7 @@ class CapabilityClient:
         return reply
 
 
-def _outcome(reply: Reply, expect: dict[str, Any], problems: list[dict[str, Any]]) -> tuple[str, str | None]:
+def _outcome(reply: Reply, expect: dict[str, Any], problems: list[dict[str, Any]], *, protocol: ChatProtocol = KIMI) -> tuple[str, str | None]:
     failure = service_failure(reply.status, reply.raw, reply.errors)
     if failure in {"service_invalid", "quota_exhausted"}:
         return "service_invalid", failure
@@ -744,7 +742,7 @@ def _outcome(reply: Reply, expect: dict[str, Any], problems: list[dict[str, Any]
         if failure == "service_unavailable" and any(400 <= status < 500 for status in statuses):
             return "failed", failure
         return "execution_invalid", failure
-    uncertain = reply.incomplete or reply.finish_reason in ABNORMAL_FINISH_REASONS or (reply.finish_reason == "length" and not expect.get("allow_truncation") and expect.get("finish_reason") != "length") or (reply.finish_reason == "content_filter" and expect.get("finish_reason") != "content_filter")
+    uncertain = reply.incomplete or reply.finish_reason in protocol.abnormal_endings or (reply.finish_reason == "length" and not expect.get("allow_truncation") and expect.get("finish_reason") != "length") or (reply.finish_reason == "content_filter" and expect.get("finish_reason") != "content_filter")
     unconfirmed = {"stream_scenario_unobserved", "rejection_cause_unconfirmed"}
     missing_witness = any(problem["code"] in unconfirmed for problem in problems)
     incomplete_codes = {"response_incomplete", "output_truncated", "generation_filtered", "generation_interrupted"} | unconfirmed
@@ -781,7 +779,9 @@ def run_plan(plan: dict[str, Any], service: ServiceAccess, *, max_requests: int,
         raise ConfigError("plan_invalid", "request budget differs from executable plan")
     if expected_count > max_requests:
         raise ConfigError("request_budget_exceeded", f"plan needs {expected_count} requests; ceiling is {max_requests}")
-    token_parameter()  # Configuration errors must fail before endpoint traffic.
+    wire = plan.get("contract_authority", {}).get("stream_protocol")
+    protocol = resolve_protocol(wire) if wire else None
+    token_parameter(protocol)  # Configuration errors must fail before endpoint traffic.
     if expected_count and not service.credential():
         raise ConfigError("credential_missing", f"set {service.api_key_env}")
     if plan.get("kind") == "endpoint_plan":
@@ -790,6 +790,16 @@ def run_plan(plan: dict[str, Any], service: ServiceAccess, *, max_requests: int,
             raise ConfigError("plan_override_invalid", "execution limits cannot expand or differ from the frozen plan")
     else:
         prepared = prepare_steps(plan, service, root)
+    suite_results: dict[str, dict[str, Any]] = {}
+    if suite_reports:
+        enabled = load_profile(plan["model"], root)["contract"]["suites"]
+        for supplied in suite_reports:
+            name = supplied.get("suite")
+            if (supplied.get("kind") != "official_suite" or name not in enabled or name in suite_results
+                    or not plan.get("contract") or supplied.get("contract") != plan["contract"]
+                    or supplied.get("service_sha256") != canonical_hash(service.public_dict())):
+                raise ConfigError("official_suite_report_invalid", "suite needs a unique matching contract and target")
+            suite_results[name] = supplied
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     directory = results_root(root) / plan["model"] / f"{stamp}-{os.urandom(4).hex()}"
     directory.mkdir(parents=True, exist_ok=False)
@@ -810,11 +820,14 @@ def run_plan(plan: dict[str, Any], service: ServiceAccess, *, max_requests: int,
                 "likely_components": case["likely_components"], "source": case["source"],
                 "locator": {"file": case.get("file", ""), "line": case.get("line", 1)}}
                for case in plan["cases"] if case["missing_requirements"]]
-    client, actual_requests, stop_reason = CapabilityClient(service, timeout=timeout), 0, None
+    client = CapabilityClient(service, timeout=timeout, protocol=protocol) if protocol else None
+    actual_requests, stop_reason = 0, None
     histories: dict[tuple[str, int, int], list[Reply]] = {}
     sent_requests: dict[tuple[str, int, int], list[dict]] = {}
     outcomes: dict[tuple[str, int, int], list[str]] = {}
     for unit in prepared:
+        if client is None or protocol is None:
+            raise ConfigError("contract_unknown", "execution requires a bound wire protocol")
         case, repeat, group, index = unit.case, unit.repeat, unit.group, unit.step_index
         mode, step, request, expect = unit.mode, unit.step, unit.request, unit.expect
         result = {"id": case["id"], "capability": case["capability"], "repeat": repeat,
@@ -843,8 +856,8 @@ def run_plan(plan: dict[str, Any], service: ServiceAccess, *, max_requests: int,
             actual_requests += 1
             request_sent = True
             reply = client.call(request, transport=step.get("transport"))
-            problems = assert_reply(reply, expect, history, request=request)
-            status, failure = _outcome(reply, expect, problems)
+            problems = assert_reply(reply, expect, history, request=request, protocol=protocol)
+            status, failure = _outcome(reply, expect, problems, protocol=protocol)
             if status == "passed" and case.get("role") == "observation":
                 status = "observed"
             history.append(reply)
@@ -878,20 +891,16 @@ def run_plan(plan: dict[str, Any], service: ServiceAccess, *, max_requests: int,
     status = next((value for value in ("service_invalid", "execution_invalid", "failed") if value in statuses), None)
     status = status or ("incomplete" if statuses & {"inconclusive", "unsupported", "contract_unknown", "not_run"} else "observed" if "observed" in statuses else "passed")
     documents = plan.get("documents") or []
-    suite_results: dict[str, dict[str, Any]] = {}
-    for supplied in suite_reports or []:
-        if supplied.get("kind") != "official_suite":
-            raise ConfigError("official_suite_report_invalid",
-                              "a suite report must have kind 'official_suite'", actual=supplied.get("kind"))
-        suite_results[supplied["suite"]] = supplied
     rollup = None
     if documents:
         from .requirements import load_documents
 
         rollup = item_summary(load_documents(plan["model"], root=root), plan["cases"], results,
                               suite_results)
-    report = redact({"schema_version": 4, "kind": "endpoint_report", "status": status, "model": plan["model"], "run_dir": str(directory),
+    report = redact({"schema_version": 5 if "contract" in plan else 4, "kind": "endpoint_report",
+                     "status": status, "model": plan["model"], "run_dir": str(directory),
                      "plan_sha256": plan.get("plan_sha256"), "target": service.public_dict(), "repeat": plan["repeat"],
+                     **({"contract": plan["contract"]} if "contract" in plan else {}),
                      "engine": {"repos": [{"repo": target.get("repo", ""), "branch": target.get("branch") or "",
                                            "commit": target.get("commit") or ""}
                                           for target in service.source_targets],
@@ -906,7 +915,11 @@ def run_plan(plan: dict[str, Any], service: ServiceAccess, *, max_requests: int,
                      "results": results, "disclaimer": "Capability regression evidence; not a model-quality benchmark or vendor acceptance."}, credential)
     validate_contract(report, "report.schema.json")
     save("report.json", report)
-    lines = ["# Kimi capability regression", "", f"Status: **{status}**", f"Requests: {actual_requests}/{expected_count}", "", report["disclaimer"], ""]
+    lines = [f"# Capability regression · {plan['model']}", "", f"Status: **{status}**", f"Requests: {actual_requests}/{expected_count}", "", report["disclaimer"], ""]
+    if "contract" in report:
+        c = report["contract"]
+        lines.extend([f"Contract `{c['vendor']}/{c['release']}@{c['revision']}` via `{c['protocol']}`",
+                      f"Contract SHA-256 `{c['sha256']}`", ""])
     for result in report["results"]:
         lines.append(f"- {result['id']} ({result.get('mode', 'not executed')}): **{result['status']}**")
         lines.extend(f"  - {problem['code']}: {problem['message']}" for problem in result["problems"])

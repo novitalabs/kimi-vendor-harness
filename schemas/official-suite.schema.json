@@ -31,6 +31,8 @@
     "note"
   ],
   "properties": {
+    "contract": {"$ref": "contract.schema.json"},
+    "service_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "schema_version": {
       "const": 1
     },

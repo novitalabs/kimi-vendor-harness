@@ -289,7 +289,17 @@ def make_case(id="case.one", expect=None):
 
 def plan(*cases, repeat=1):
     count = sum(len(case["steps"]) * len(case["modes"]) for case in cases) * repeat
-    return {"model": "kimi-k31-pro", "repeat": repeat, "request_budget": count, "cases": [{**case, "missing_requirements": []} for case in cases]}
+    return {"model": "kimi-k31-pro", "contract_authority": {"stream_protocol": "kimi-stream-k31"},
+            "repeat": repeat, "request_budget": count, "cases": [{**case, "missing_requirements": []} for case in cases]}
+
+
+def test_no_implicit_kimi_codec_for_a_plan_missing_its_protocol(service, monkeypatch, tmp_path):
+    spec = plan(make_case())
+    del spec["contract_authority"]
+    monkeypatch.setattr(CapabilityClient, "call", lambda *a, **k: pytest.fail("unexpected HTTP"))
+    with pytest.raises(ConfigError) as err:
+        run_plan(spec, service, max_requests=1, root=tmp_path)
+    assert err.value.code == "contract_unknown"
 
 
 @pytest.mark.parametrize("reply,status", [(Reply(401, '{"error":{"message":"invalid api key"}}'), "service_invalid"), (Reply(429), "execution_invalid"), (Reply(503), "execution_invalid"), (Reply(None, errors=[WireIssue("transport_failed", "ConnectError", "transport")]), "execution_invalid")])

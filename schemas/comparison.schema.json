@@ -175,8 +175,10 @@
       ],
       "properties": {
         "comparable": {
-          "const": true
+          "type": "boolean"
         },
+        "baseline_target": {"type": "object", "additionalProperties": {"type": "string"}},
+        "candidate_target": {"type": "object", "additionalProperties": {"type": "string"}},
         "engine": {
           "type": "object",
           "additionalProperties": {

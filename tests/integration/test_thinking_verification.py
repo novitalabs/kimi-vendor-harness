@@ -18,7 +18,7 @@ from novita_self_test import capability_runtime
 from novita_self_test.cli import main
 from novita_self_test.config import ServiceAccess, canonical_hash
 from novita_self_test.execution_plan import create_plan
-from novita_self_test.thinking_verification import ITEMS
+from novita_self_test.model_contract import load_profile
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -64,7 +64,9 @@ def archived(tmp_path_factory):
         service = ServiceAccess.from_dict({"model_family": "kimi-k31-pro", "base_url": f"http://127.0.0.1:{server.server_port}/v1",
             "served_model": "fixture", "api_key_env": "NVST_THINKING_TEST", "headers": {},
             "think_mode": "kimi", "runtime_id": "synthetic-test"})
-        plan = create_plan(model=service.model_family, selectors=["item:" + i for i in ITEMS], service=service, max_requests=48)
+        items = load_profile(service.model_family)["contract"]["thinking_items"]
+        assert items == [f"工程验收{i}" for i in (0, 1, 3, 10, 11, 12, 25, 38, 58, 59)]
+        plan = create_plan(model=service.model_family, selectors=["item:" + i for i in items], service=service, max_requests=48)
         assert (len(plan["cases"]), plan["request_budget"], plan["max_output_tokens_budget"]) == (26, 39, 32967)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()

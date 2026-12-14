@@ -16,7 +16,7 @@ from novita_self_test.suite import (OFFICIAL_SUITES, build_command, check_checko
 
 
 def service(**overrides) -> ServiceAccess:
-    raw = {"model_family": "kimi", "base_url": "http://127.0.0.1:9/v1", "served_model": "kimi-k3.1-pro",
+    raw = {"model_family": "kimi-k31-pro", "base_url": "http://127.0.0.1:9/v1", "served_model": "kimi-k3.1-pro",
            "api_key_env": "KIMI_API_KEY", "headers": {}, "think_mode": "kimi"}
     raw.update(overrides)
     return ServiceAccess.from_dict(raw)
@@ -52,6 +52,13 @@ def test_command_carries_no_credential():
 def test_extra_arguments_are_appended_verbatim():
     argv = build_command(Path("/tmp/kvv"), load_suite("params"), service(), extra=["--max-cases", "5"])
     assert argv[-2:] == ["--max-cases", "5"]
+
+
+@pytest.mark.parametrize("flags", [["--base-url=https://example.invalid"], ["--smoke-model", "other"],
+                                   ["--think-mode=opensource"]])
+def test_suite_extras_cannot_substitute_a_different_target(flags):
+    with pytest.raises(ConfigError, match="cannot override"):
+        build_command(Path("/tmp/kvv"), load_suite("params"), service(), extra=flags)
 
 
 @pytest.mark.parametrize("output,expected", [

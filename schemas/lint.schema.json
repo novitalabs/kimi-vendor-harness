@@ -3,6 +3,7 @@
   "type": "object", "additionalProperties": false,
   "required": ["schema_version", "kind", "status", "endpoint_requests", "scope", "cases", "problems", "warning"],
   "properties": {
+    "model": {"type": "string"},
     "schema_version": {"const": 1}, "kind": {"const": "case_lint"}, "status": {"enum": ["passed", "failed"]},
     "endpoint_requests": {"const": 0}, "warning": {"type": "string"},
     "scope": {"type": "object", "additionalProperties": false, "required": ["files", "ids", "full_catalog"], "properties": {
