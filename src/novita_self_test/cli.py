@@ -17,6 +17,7 @@ from .suite import (DEFAULT_TIMEOUT as DEFAULT_SUITE_TIMEOUT, load_suite_report,
 from .component import describe as describe_components, run as run_component
 from .item_entry import render_entry
 from .requirements import validate_report as validate_requirements
+from .thinking_verification import verify_thinking
 from .report_comparison import compare, load_report, failed_ids
 
 
@@ -72,6 +73,9 @@ def parser() -> argparse.ArgumentParser:
     items_sub = items.add_subparsers(dest="items_command", required=True)
     items_validate = items_sub.add_parser("validate", help="validate every registry against the case catalog")
     items_validate.add_argument("--model", default="kimi-k31-pro")
+    verify = items_sub.add_parser("verify-thinking", help="replay saved thinking evidence offline, without endpoint traffic")
+    verify.add_argument("--run-dir", type=Path, required=True, help="run directory with the frozen plan, report and receipts")
+    verify.add_argument("--observations", type=Path, help="independent model-input measurements from the same request traces")
     items_entry = items_sub.add_parser("entry", help="print an external suite's entry point; never runs it")
     items_entry.add_argument("--model", default="kimi-k31-pro")
     items_entry.add_argument("--item", action="append", required=True, help="item id (repeatable)")
@@ -204,7 +208,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             output = lint_cases(files=args.file, ids=args.id)
             validate_contract(output, "lint.schema.json")
         elif args.command == "items":
-            if args.items_command == "entry":
+            if args.items_command == "verify-thinking":
+                output = verify_thinking(args.run_dir, args.observations)
+                validate_contract(output, "thinking-verification.schema.json")
+            elif args.items_command == "entry":
                 service = ServiceAccess.load(args.service_access) if args.service_access else None
                 output, text = render_entry(args.model, ["item:" + value for value in args.item], service)
                 validate_contract(output, "item-entry.schema.json")

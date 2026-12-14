@@ -54,6 +54,7 @@ means adding a file **and** listing it in `documents`.
 | `coverage` | yes | `wired`, `partial`, or `gap` |
 | `stage` | when `entry=wire` | the pipeline step the row lands on: one of `validate`, `normalize`, `render`, `constrain`, `sample`, `tool`, `structured`, `assemble`, `usage`, `component`. It names a page under `knowledge/pipeline/`, so a failure routes to a document. `null` only where no stage owns the requirement |
 | `witnesses` | when `wired`/`partial` | endpoint case ids that can fail this row |
+| `model_checks` | optional on partial wire rows | independent model-input expectations for a positive witness step, checked by [thinking verification](thinking-verification.md) for every mode and repetition |
 | `gap_reason` | when `gap` | why no case exists; a gap cannot also carry witnesses |
 | `notes` | when `partial` | what is still missing |
 | `purpose` | optional | the sheet's own 用途 column, copied; it says which review the row belongs to |
@@ -101,11 +102,12 @@ that as `expect.any_of`, one branch per legal outcome:
 ```yaml
 expect:
   any_of:
-    - {status: 400, error_object: true}
+    - {status: 400, error_object: true, error_parameter: n}
     - {status: 200, multi_candidate: {n: 2}}
 ```
 
-The row is met when one branch holds end to end. When none does, the report
+The row is met when one branch holds end to end. A 400 with no evidence that
+validation rejected `n` leaves this probe inconclusive. When no legal branch can hold, the report
 carries `alternative_none_matched` plus the problems of the closest branch, so
 a real violation stays visible. Pinning a single branch is wrong whenever the
 document offers a choice: it fails a conforming implementation.

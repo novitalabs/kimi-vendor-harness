@@ -1,0 +1,226 @@
+"""Replay the real CLI artifacts, on a synthetic HTTP fixture bound exclusively to loopback."""
+from __future__ import annotations
+
+import copy
+import hashlib
+import importlib.util
+import io
+import json
+import secrets
+import shutil
+import threading
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+from novita_self_test import capability_runtime
+from novita_self_test.cli import main
+from novita_self_test.config import ServiceAccess, canonical_hash
+from novita_self_test.execution_plan import create_plan
+from novita_self_test.thinking_verification import ITEMS
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def synthetic_observation(req, trace):
+    # A deliberately simple test double. No registry, plan or oracle is read by the server.
+    control = req.get("thinking", {})
+    enabled = control.get("type", "enabled") == "enabled"
+    effort = control.get("effort", req.get("reasoning_effort", "max"))
+    keep = {"present": False} if control.get("keep") == "interleaved" else {"present": True, "value": "all"}
+    return {"request_sha256": canonical_hash(req), "trace_id": trace, "n": 1,
+            "rendered_channel": "think" if enabled else "response", "rendered_effort": effort if enabled else None,
+            "normalized_keep": keep, "temperature": 1.0 if enabled else 0.6000000238418579,
+            "top_p": 0.949999988079071, "frequency_penalty": 0, "presence_penalty": 0}
+
+
+@pytest.fixture(scope="module")
+def archived(tmp_path_factory):
+    directory = tmp_path_factory.mktemp("thinking")
+    spec = importlib.util.spec_from_file_location("loopback", ROOT / "examples/contract-loopback.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    records = []
+
+    class Handler(module.Handler):
+        def do_POST(self):
+            raw = self.rfile.read(int(self.headers["Content-Length"]))
+            self.rfile = io.BytesIO(raw)
+            self.trace = secrets.token_hex(16)
+            records.append(synthetic_observation(json.loads(raw), self.trace))
+            super().do_POST()
+
+        def _send(self, status, body, content_type, headers):
+            super()._send(status, body, content_type, {**headers, "X-Trace-Id": self.trace})
+
+    with pytest.MonkeyPatch.context() as env, ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        env.setenv("NVST_RESULTS_ROOT", str(directory))
+        env.setenv("NVST_TOKEN_PARAM", "max_tokens")
+        env.setenv("NVST_THINKING_TEST", secrets.token_hex(24))
+        env.setenv("NO_PROXY", "127.0.0.1,localhost")
+        for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+            env.delenv(key, raising=False)
+        service = ServiceAccess.from_dict({"model_family": "kimi-k31-pro", "base_url": f"http://127.0.0.1:{server.server_port}/v1",
+            "served_model": "fixture", "api_key_env": "NVST_THINKING_TEST", "headers": {},
+            "think_mode": "kimi", "runtime_id": "synthetic-test"})
+        plan = create_plan(model=service.model_family, selectors=["item:" + i for i in ITEMS], service=service, max_requests=48)
+        assert (len(plan["cases"]), plan["request_budget"], plan["max_output_tokens_budget"]) == (26, 39, 32967)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            report = capability_runtime.run_plan(plan, service, max_requests=48, allow_opt_in=True)
+        finally:
+            server.shutdown()
+            thread.join(timeout=2)
+    assert len(records) == plan["request_budget"] == report["actual_requests"]
+    assert report["status"] == "observed" and report["gate_summary"]["items"]["status"] == "incomplete"
+    capture = {"schema_version": 1, "plan_sha256": plan["plan_sha256"], "kind": "thinking_observations",
+               "runtime_id": "synthetic-test", "source": "loopback", "trace_header": "x-trace-id", "observations": records}
+    return Path(report["run_dir"]), capture
+
+
+@pytest.fixture
+def replay(archived, tmp_path, monkeypatch, capsys):
+    folder, capture = archived
+    run = tmp_path / "copy"
+    shutil.copytree(folder, run)
+    monkeypatch.setenv("NO_PROXY", "different-since-run")
+    monkeypatch.setenv("NVST_TOKEN_PARAM", "max_completion_tokens")
+    monkeypatch.setattr(ServiceAccess, "credential", lambda *a: pytest.fail("offline verification requested credentials"))
+    monkeypatch.setattr(capability_runtime.CapabilityClient, "call", lambda *a, **kw: pytest.fail("sent HTTP"))
+
+    def invoke(data=None, *, code):
+        args = ["items", "verify-thinking", "--run-dir", str(run)]
+        if data is not None:
+            path = tmp_path / "measurements.json"
+            path.write_text(json.dumps(data))
+            args += ["--observations", str(path)]
+        actual = main(args)
+        result = json.loads(capsys.readouterr().out)
+        assert actual == code, result.get("error") or result.get("status")
+        assert result["endpoint_requests"] == 0
+        return result
+
+    return invoke, run, copy.deepcopy(capture)
+
+
+def by_item(result):
+    return {row["id"]: row for row in result["items"]}
+
+
+def test_wire_and_model_evidence_stay_distinct(replay):
+    invoke, run, data = replay
+    before = (run / "report.json").read_bytes()
+    wire = by_item(invoke(code=2))
+    assert {i for i, row in wire.items() if row["status"] == "incomplete"} == {f"工程验收{i}" for i in (1, 10, 11, 58, 59)}
+    data["observations"].reverse()
+    combined = invoke(data, code=0)
+    assert combined["status"] == combined["mandatory_status"] == "passed"
+    assert combined["source"] == "loopback"
+    assert all(i["status"] == "passed" for i in combined["items"])
+    assert by_item(combined)["工程验收58"]["wire_verdict"] == "partial"
+    assert (run / "report.json").read_bytes() == before
+
+
+def test_incomplete_and_failed_facts_are_distinct(replay):
+    invoke, _, data = replay
+    rows = by_item(invoke(code=2))
+    by_trace = {e["trace_id"]: e for e in data["observations"]}
+
+    def find(n, name, step=0):
+        check = next(c for c in rows[f"工程验收{n}"]["checks"] if c["case"] == name and c["step"] == step)
+        return by_trace[check["trace_id"]]
+
+    # The same wire answers can conceal different downstream bugs.
+    find(58, "工程验收58-01")["rendered_effort"] = "high"
+    del find(59, "工程验收59-02")["normalized_keep"]
+    find(11, "共享-validate-01")["top_p"] = .8
+    result = by_item(invoke(data, code=1))
+    assert result["工程验收1"]["status"] == "passed"
+    assert result["工程验收11"]["status"] == result["工程验收58"]["status"] == "failed"
+    assert result["工程验收59"]["status"] == "incomplete"
+    assert any(c["mismatches"] == ["rendered_effort"] for c in result["工程验收58"]["checks"])
+    find(59, "工程验收59-01")["normalized_keep"] = {"present": True, "value": None}
+    assert by_item(invoke(data, code=1))["工程验收59"]["status"] == "failed"
+
+
+def test_absent_whole_object_keep_is_distinct_from_unknown(replay):
+    invoke, run, data = replay
+    receipt = json.loads(next(run.glob("共享-validate-01-*.json")).read_text())
+    trace = receipt["response"]["headers"]["x-trace-id"]
+    record = next(r for r in data["observations"] if r["trace_id"] == trace)
+    del record["normalized_keep"]
+    assert by_item(invoke(data, code=2))["工程验收59"]["status"] == "incomplete"
+    record["normalized_keep"] = {"present": False}
+    rows = by_item(invoke(data, code=1))
+    assert rows["工程验收59"]["status"] == "failed"
+    assert rows["工程验收10"]["status"] == "passed"
+
+
+def test_one_missing_stream_cannot_borrow_nonstream_measurement(replay):
+    invoke, run, data = replay
+    receipt = json.loads(next(run.glob("共享-sample-06-*-stream-*.json")).read_text())
+    trace = receipt["response"]["headers"]["x-trace-id"]
+    data["observations"] = [r for r in data["observations"] if r["trace_id"] != trace]
+    result = by_item(invoke(data, code=2))
+    for number in (10, 58):
+        row = result[f"工程验收{number}"]
+        assert row["status"] == "incomplete"
+        assert {c["mode"]: c["status"] for c in row["checks"] if c["case"] == "共享-sample-06"} == {
+            "stream": "incomplete", "nonstream": "passed"}
+
+
+@pytest.mark.parametrize("fault", ["runtime", "plan", "other-run", "duplicate", "wrong-body",
+                                    "tamper", "path", "count", "order", "reused-trace", "claim-only",
+                                    "rehash-bad-answer", "missing-digest"])
+def test_cannot_use_unbound_or_corrupt_evidence(replay, fault):
+    invoke, run, data = replay
+    records = data["observations"]
+    if fault == "runtime":
+        data["runtime_id"] = "other"
+    elif fault == "plan":
+        data["plan_sha256"] = "0" * 64
+    elif fault == "other-run":
+        records[0]["trace_id"] = "unrelated"
+    elif fault == "duplicate":
+        records.append(records[0])
+    elif fault == "wrong-body":
+        records[0]["request_sha256"] = "f" * 64
+    elif fault == "tamper":
+        p = next(run.glob("共享-validate-01-*.json"))
+        value = json.loads(p.read_text())
+        value["response"]["raw"] = "{}"
+        p.write_text(json.dumps(value))
+    elif fault == "path":
+        p = run / "report.json"
+        value = json.loads(p.read_text())
+        value["results"][0]["evidence"] = "../unexpected.json"
+        p.write_text(json.dumps(value))
+    elif fault in {"count", "order"}:
+        p = run / "report.json"
+        value = json.loads(p.read_text())
+        if fault == "count":
+            value["actual_requests"] = 0
+        else:
+            value["results"].reverse()
+        p.write_text(json.dumps(value))
+    elif fault in {"reused-trace", "rehash-bad-answer", "missing-digest"}:
+        p = next(run.glob("共享-validate-01-*.json"))
+        value = json.loads(p.read_text())
+        if fault == "reused-trace":
+            value["response"]["headers"]["x-trace-id"] = records[0]["trace_id"]
+        elif fault == "rehash-bad-answer":
+            value["response"]["raw"] = "{}"
+            value["response"]["raw_bytes_sha256"] = hashlib.sha256(b"{}").hexdigest()
+        p.write_text(json.dumps(value))
+        report = json.loads((run / "report.json").read_text())
+        row = next(r for r in report["results"] if r["evidence"] == p.name)
+        if fault == "missing-digest":
+            del row["evidence_sha256"]
+        else:
+            row["evidence_sha256"] = hashlib.sha256(p.read_bytes()).hexdigest()
+        (run / "report.json").write_text(json.dumps(report))
+    elif fault == "claim-only":
+        data["source"] = "parser_kwargs"
+    assert invoke(data, code=2)["error"]["code"] == "thinking_evidence_invalid"

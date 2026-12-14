@@ -54,7 +54,7 @@ def validate_step(step: dict, request: dict, *, mode: str | None = None) -> None
             _validate_stream_checks(branch, request, mode)
         if branch.get("multi_candidate"):
             requested = request.get("n")
-            if requested != branch["multi_candidate"]["n"]:
+            if type(requested) is not int or requested != branch["multi_candidate"]["n"]:
                 raise ConfigError("case_invalid", "multi_candidate must match request n",
                                   path=["expect", "multi_candidate", "n"])
         if "error_parameter" in branch and not (400 <= branch["status"] < 500 and branch.get("error_object")):

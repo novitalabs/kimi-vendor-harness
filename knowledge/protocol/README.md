@@ -13,7 +13,7 @@ KVV's fixed temperature/top_p/penalty rules are **Kimi-platform policy**, not a
 universal OpenAI or bare-engine contract. `eval/validate` and `eval/sample`
 encode the current posture:
 
-- `工程验收1-01` sends 0.6 with thinking enabled and requires HTTP 400
+- `工程验收1-01` sends 0.6, 0 and 0.7 with thinking enabled and requires HTTP 400
   identifying `temperature`, following the Chinese text in serving sheet
   7ZVUi3. Its English translation only mentions out-of-range values.
   `工程验收11-01` sends 0.6 with thinking disabled and requires success.
@@ -21,7 +21,7 @@ encode the current posture:
   It checks for reasoning and public output. Establish the effective numeric
   defaults from the sampler's received configuration.
 - `共享-validate-02` sends `n=2` and accepts either legal
-  outcome: a 400 at request validation, or a well-formed response carrying two
+  outcome, a 400 identifying `n` at request validation or a well-formed response carrying two
   complete candidates. Official P0.16 lets the vendor choose, so pinning only
   the 400 branch would fail a conforming implementation.
 - `共享-sample-01` pins `thinking.effort=medium` to a field-specific 400

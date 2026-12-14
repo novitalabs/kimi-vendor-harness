@@ -7,6 +7,7 @@ Record the harness commit. The only supported profile is `kimi-k31-pro`.
 |---|---|---|
 | Which case exercises a requirement? | [Find the row](#find-the-row) | None |
 | Can I check an adapter locally? | [Offline checks](#offline-checks) | None with local adapters |
+| Did thinking settings actually reach the model? | [Match recorded observations to the saved run](thinking-verification.md) | None |
 | Can I reproduce a wire failure? | [Freeze a plan](#freeze-a-plan), then [run it](#run-a-reviewed-plan) | Only the run sends requests |
 | Which vendor suite owns this row? | [External entries and KVV](#external-entries-and-kvv) | Preview is local. Executing a suite has its own cost |
 | Did the result change? | [Compare and retest](#compare-and-retest) | Comparison and planning are local |
@@ -76,11 +77,15 @@ kimi-harness renderer run --vectors "$GOLDENS" --adapter "$RENDERER_ADAPTER" --t
   echoing `id` and the requested result fields.
 - For [thinking](../knowledge/reasoning/README.md), use the real target model
   name and collect the opening channel and normalized controls independently.
-  `kimi-harness plan --select tag:thinking --format summary` previews the
-  endpoint cases. Bind with `think_mode: kimi` for the official contract.
+  `kimi-harness plan --select tag:thinking --format summary` previews tagged
+  cases. The [ten-row selection](thinking-verification.md#select-the-complete-set)
+  also needs the n=2 and opt-in tool-stream witnesses.
+  Bind with `think_mode: kimi` for the official contract.
   Canonical keep and absolute platform token counts require this mode.
   Confirm the actual request ceiling before execution. Both modes, multi-step
   comparisons and the 10240-token preserve probe contribute to cost.
+  The output budget counts each requested candidate, even where rejecting
+  a multi-candidate request is also allowed.
 - `parse` uses the dedicated `parser` command and defaults to
   [reference vectors](../eval/parser/k3-conformance.jsonl). Reset state per
   chunk trial. Check reasoning, public content and tool calls separately.

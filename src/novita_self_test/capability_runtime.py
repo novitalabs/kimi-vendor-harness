@@ -433,6 +433,11 @@ def assert_reply(reply: Reply, expect: dict[str, Any], previous: list[Reply], *,
     if any(not problems for problems in attempts):
         reply.matched_alternative = next(index for index, problems in enumerate(attempts) if not problems)
         return []
+    # A legal rejection with no field attribution remains inconclusive even
+    # when a different branch would have required a successful completion.
+    for problems in attempts:
+        if all(problem["code"] == "rejection_cause_unconfirmed" for problem in problems):
+            return problems
     best = min(range(len(attempts)), key=lambda index: len(attempts[index]))
     return [issue("alternative_none_matched", "no accepted outcome for this requirement matched",
                   actual={"closest": best, "attempts": len(attempts)}, path=["expect", "any_of"]), *attempts[best]]
@@ -790,10 +795,12 @@ def run_plan(plan: dict[str, Any], service: ServiceAccess, *, max_requests: int,
     directory.mkdir(parents=True, exist_ok=False)
     credential = service.credential()
 
-    def save(name: str, value: Any) -> None:
+    def save(name: str, value: Any) -> str:
         # Preserve escaped surrogate evidence without failing to write the report.
-        (directory / name).write_text(json.dumps(redact(value, credential), ensure_ascii=False, indent=2) + "\n",
-                                      encoding="utf-8", errors="backslashreplace")
+        text = json.dumps(redact(value, credential), ensure_ascii=False, indent=2) + "\n"
+        data = text.encode("utf-8", errors="backslashreplace")
+        (directory / name).write_bytes(data)
+        return hashlib.sha256(data).hexdigest()
 
     save("plan.json", plan)
     save("service-access.json", service.public_dict())
@@ -864,7 +871,8 @@ def run_plan(plan: dict[str, Any], service: ServiceAccess, *, max_requests: int,
                            "result": result, "request_sha256": canonical_hash(request), "request_sent": request_sent,
                            "template_request_sha256": template_hash, "binding_sha256": canonical_hash(step.get("continue_from"))}, credential)
         validate_contract(evidence, "evidence.schema.json")
-        save(evidence_name, evidence)
+        # Bind the redacted receipt, including correlation headers, to this run.
+        result["evidence_sha256"] = save(evidence_name, evidence)
         results.append(result)
     statuses = {result["status"] for result in results}
     status = next((value for value in ("service_invalid", "execution_invalid", "failed") if value in statuses), None)

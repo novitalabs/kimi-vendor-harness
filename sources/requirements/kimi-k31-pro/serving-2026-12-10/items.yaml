@@ -33,7 +33,9 @@ items:
   witnesses:
   - 工程验收1-01
   - 共享-validate-01
-  notes: 中文要求修改为其他值应返回 HTTP 400，英文只提越界。按中文要求，开启思考且 temperature=0.6 时必须返回指向 temperature 的 HTTP 400。省略温度时能观察是否开启思考，实际采样温度是否为 1.0 还需检查采样配置。
+  model_checks:
+  - {case: 共享-validate-01, expect: {rendered_channel: think, temperature: 1.0}}
+  notes: 中文要求修改为其他值应返回 HTTP 400，英文只提越界。按中文要求，开启思考且温度为 0.6、0 或 0.7 时必须返回指向 temperature 的 HTTP 400。省略温度时还需检查实际采样值。
 - id: 工程验收2
   source: 工程验收表 行 3
   requirement: max_tokens 默认值为 131072，允许用户修改。
@@ -176,6 +178,14 @@ items:
   coverage: partial
   stage: sample
   notes: 端点验证默认启用、显式关闭及三个档位的通道行为。默认强度是否为 max 需另查渲染结果。
+  model_checks:
+  - {case: 共享-validate-01, expect: {rendered_channel: think, rendered_effort: max}}
+  - {case: 共享-sample-02, expect: {rendered_channel: response, rendered_effort: null}}
+  - {case: 共享-sample-04, expect: {rendered_channel: think, rendered_effort: max}}
+  - {case: 共享-sample-05, expect: {rendered_channel: think, rendered_effort: max}}
+  - {case: 共享-sample-06, expect: {rendered_channel: think, rendered_effort: low}}
+  - {case: 共享-sample-07, expect: {rendered_channel: think, rendered_effort: high}}
+  - {case: 共享-sample-10, expect: {rendered_channel: think, rendered_effort: max}}
   witnesses:
   - 共享-validate-01
   - 共享-sample-02
@@ -196,8 +206,13 @@ items:
   coverage: partial
   stage: validate
   notes: 验证省略采样参数、显式关闭时的 0.6 和 n 的行为。仅凭请求成功无法确认所有生效的采样默认值。
+  model_checks:
+  - case: 共享-validate-01
+    expect: {temperature: 1.0, top_p: 0.95, presence_penalty: 0, frequency_penalty: 0, n: 1}
+  - {case: 共享-sample-02, expect: {temperature: 0.6}}
   witnesses:
   - 共享-validate-01
+  - 共享-sample-02
   - 工程验收11-01
   - 共享-validate-02
 - id: 工程验收12

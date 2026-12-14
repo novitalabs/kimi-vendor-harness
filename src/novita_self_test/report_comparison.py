@@ -24,7 +24,7 @@ def scenario_identity(case: dict, plan: dict) -> str:
 
 def load_report(path: Path) -> dict:
     try:
-        value = strict_json(path.read_text(encoding="utf-8"))
+        value = strict_json(path.read_text(encoding="utf-8"), reject_duplicates=True)
         validate_contract(value, "report.schema.json")
         return value
     except (OSError, ValueError, ConfigError) as exc:

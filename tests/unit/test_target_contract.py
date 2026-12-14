@@ -37,6 +37,7 @@ def test_provisional_profile_blocks_target_bound_execution(tmp_path):
         "api_key_env": "NO_KEY", "headers": {}, "think_mode": "opensource"})
     plan = create_plan(model="kimi-k31-pro", service=access, root=tmp_path)
     assert plan["request_budget"] == 0
+    assert plan["max_output_tokens_budget"] == 0
     assert not plan["executable"]
     assert all("contract:target_contract:unknown" in case["missing_requirements"] for case in plan["cases"])
     with pytest.raises(ConfigError) as exc:

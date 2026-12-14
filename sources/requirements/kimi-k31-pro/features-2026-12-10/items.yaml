@@ -47,7 +47,24 @@ items:
     coverage: partial
     stage: sample
     witnesses: [共享-sample-01, 共享-sample-02, 共享-sample-03, 共享-sample-04, 共享-sample-05, 共享-sample-06, 共享-sample-07, 共享-sample-08, 共享-sample-09, 共享-sample-10, 工程验收58-01, 工程验收58-02, 工程验收58-03]
-    notes: 端点验证三档、默认值、关闭行为和兼容字段是否可用。冲突请求被接受无法证明实际优先级。使用 thinking 组件核验实际强度。
+    model_checks:
+      - {case: 共享-sample-02, expect: {rendered_channel: response, rendered_effort: null}}
+      - {case: 共享-sample-03, expect: {rendered_channel: think, rendered_effort: max}}
+      - {case: 共享-sample-04, expect: {rendered_channel: think, rendered_effort: max}}
+      - {case: 共享-sample-05, expect: {rendered_channel: think, rendered_effort: max}}
+      - {case: 共享-sample-06, expect: {rendered_channel: think, rendered_effort: low}}
+      - {case: 共享-sample-07, expect: {rendered_channel: think, rendered_effort: high}}
+      - {case: 共享-sample-08, expect: {rendered_channel: response, rendered_effort: null}}
+      - {case: 共享-sample-09, expect: {rendered_channel: response, rendered_effort: null}}
+      - {case: 共享-sample-10, expect: {rendered_channel: think, rendered_effort: max}}
+      - {case: 工程验收58-01, step: 0, expect: {rendered_channel: think, rendered_effort: low}}
+      - {case: 工程验收58-01, step: 1, expect: {rendered_channel: think, rendered_effort: high}}
+      - {case: 工程验收58-02, step: 0, expect: {rendered_channel: think, rendered_effort: low}}
+      - {case: 工程验收58-02, step: 1, expect: {rendered_channel: think, rendered_effort: high}}
+      - {case: 工程验收58-03, step: 0, expect: {rendered_channel: think, rendered_effort: low}}
+      - {case: 工程验收58-03, step: 1, expect: {rendered_channel: think, rendered_effort: high}}
+      - {case: 工程验收58-03, step: 2, expect: {rendered_channel: think, rendered_effort: max}}
+    notes: 端点验证三档、默认值、关闭行为和兼容字段是否可用。冲突请求被接受无法证明实际优先级。需要同次请求的渲染结果。
   - id: 工程验收59
     source: "4. Thinking Effort — keep 归一化"
     requirement: "当最终生效的 thinking.type 为 enabled 时，必须先归一化 thinking.keep：client 显式设置 interleaved 时删除 keep 字段；显式设置 all 或未设置时显式设置 keep=all。"
@@ -56,7 +73,15 @@ items:
     entry: wire
     coverage: partial
     stage: normalize
-    witnesses: [共享-normalize-02, 工程验收59-01, 工程验收59-02, 工程验收59-03]
+    witnesses: [共享-validate-01, 共享-normalize-02, 工程验收59-01, 工程验收59-02, 工程验收59-03]
+    model_checks:
+      - {case: 共享-validate-01, expect: {normalized_keep: {present: true, value: all}}}
+      - {case: 共享-normalize-02, expect: {normalized_keep: {present: true, value: all}}}
+      - {case: 工程验收59-01, expect: {normalized_keep: {present: false}}}
+      - {case: 工程验收59-02, expect: {normalized_keep: {present: true, value: all}}}
+      - {case: 工程验收59-03, step: 0, expect: {normalized_keep: {present: true, value: all}}}
+      - {case: 工程验收59-03, step: 1, expect: {normalized_keep: {present: true, value: all}}}
+      - {case: 工程验收59-03, step: 2, expect: {normalized_keep: {present: true, value: all}}}
     notes: 使用历史消息和 prompt_tokens 对照检查保留行为。线上无法观察归一化后 keep 的存在性，另用 thinking 组件检查。
   - id: 工程验收60
     source: "5. RGBA 图片处理"

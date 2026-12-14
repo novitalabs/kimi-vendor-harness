@@ -334,13 +334,19 @@ def build_plan(cases: list[dict[str, Any]], *, model: str, repeat: int = 1,
     profile = load_profile(model, root)
     supported = {name for name, rule in profile["features"].items() if rule["expectation"] in {"required", "optional"}}
     entries = []
+    output_budget = 0
     for original in cases:
         case = copy.deepcopy(original)
         required = set(case.get("requires", [])) | {case["capability"].split("/", 1)[0]}
         efforts: set[str] = set()
+        candidates_per_round = 0
         for _, _, _, mode, step in iter_case_steps(case, 1):
             request = read_request(step, root)
             validate_step(step, request, mode=mode)
+            # n candidates share one HTTP call but can each consume the full
+            # cap. Budget the success branch even if a 400 is also legal.
+            n = request.get("n", 1)
+            candidates_per_round += n if type(n) is int and n > 0 else 1
             if mode == "stream":
                 required.add("streaming")
             # A rejection probe must still run when the malformed feature is not supported.
@@ -358,6 +364,8 @@ def build_plan(cases: list[dict[str, Any]], *, model: str, repeat: int = 1,
                 if value and value != "none":
                     efforts.add(value)
         missing, obligation = applicability(profile, required, efforts)
+        if not missing:
+            output_budget += candidates_per_round * repeat * case["max_output_tokens"]
         case["required_features"] = sorted(required)
         case["obligation"] = obligation
         case.update(missing_requirements=sorted(set(missing)),
@@ -367,7 +375,7 @@ def build_plan(cases: list[dict[str, Any]], *, model: str, repeat: int = 1,
             "profile_notes": profile.get("notes", []), "contract_authority": profile["authority"], "repeat": repeat,
             "enabled_features": sorted(supported), "concurrency": 1, "retries": 0,
             "request_budget": sum(case["planned_requests"] for case in entries),
-            "max_output_tokens_budget": sum(case["planned_requests"] * case["max_output_tokens"] for case in entries),
+            "max_output_tokens_budget": output_budget,
             "profile_sha256": canonical_hash(profile), "cases": entries}
     plan["plan_sha256"] = canonical_hash(plan)
     return plan

@@ -125,8 +125,9 @@ def create_plan(*, model: str, selectors: list[str] | None = None,
 
 
 def _freeze(cases: list[dict], *, model: str, repeat: int, service: ServiceAccess | None,
-            max_requests: int, timeout: float, root: Path, retest: dict | None = None) -> tuple[dict, list]:
-    config = execution_config(max_requests=max_requests, timeout=timeout)
+            max_requests: int, timeout: float, root: Path, retest: dict | None = None,
+            archived_execution: dict | None = None) -> tuple[dict, list]:
+    config = archived_execution or execution_config(max_requests=max_requests, timeout=timeout)
     # Hash before and after resolving fixtures so the plan never approves mixed bytes.
     before = _inputs(cases, model, root)
     producer = producer_identity(root)
@@ -140,7 +141,7 @@ def _freeze(cases: list[dict], *, model: str, repeat: int, service: ServiceAcces
         check_thinking_dialect(model, service, plan, cases, root)
     if service is not None and plan["request_budget"] > max_requests:
         raise ConfigError("request_budget_exceeded", f"plan needs {plan['request_budget']} requests; ceiling is {max_requests}")
-    prepared = prepare_steps(plan, service, root) if service is not None else []
+    prepared = prepare_steps(plan, service, root, token_field=config["token_parameter"]) if service is not None else []
     if before != _inputs(cases, model, root) or producer != producer_identity(root):
         raise ConfigError("plan_drift", "plan inputs changed during preparation; create a new plan")
     documents = req.load_documents(model, root=root)
@@ -153,14 +154,15 @@ def _freeze(cases: list[dict], *, model: str, repeat: int, service: ServiceAcces
                 executable=service is not None and not any(value.endswith(":unknown") for case in plan["cases"] for value in case["missing_requirements"]),
                 execution=config, units=_unit_hashes(prepared),
                 opt_in_cases=[case["id"] for case in plan["cases"] if "opt_in" in case["tags"] and not case["missing_requirements"]])
-    if redact(plan) != plan or (service and service.credential() and redact(plan, service.credential()) != plan):
+    credential = service.credential() if service and archived_execution is None else ""
+    if redact(plan, credential) != plan:
         raise ConfigError("plan_material_forbidden", "plan contains credential-like text; sanitize case or access metadata")
     return _seal(plan), prepared
 
 
 def load_plan(path: Path) -> dict:
     try:
-        plan = strict_json(path.read_text(encoding="utf-8"))
+        plan = strict_json(path.read_text(encoding="utf-8"), reject_duplicates=True)
         validate_contract(plan, "plan.schema.json")
     except (OSError, ValueError, ConfigError) as exc:
         raise ConfigError("plan_invalid", "cannot read a valid frozen plan") from exc
@@ -168,6 +170,18 @@ def load_plan(path: Path) -> dict:
 
 
 def verify_plan(plan: dict, service: ServiceAccess, *, root: Path | None = None) -> list[PreparedStep]:
+    """Execution always checks the current network and token-field settings."""
+    return _verify(plan, service, root, archived=False)
+
+
+def replay_plan(plan: dict, *, root: Path | None = None) -> list[PreparedStep]:
+    """Reconstruct prior units offline without reading any endpoint credential."""
+    if not plan.get("target"):
+        raise ConfigError("plan_target_required", "an archived run needs a bound plan")
+    return _verify(plan, ServiceAccess.from_dict(plan["target"]), root, archived=True)
+
+
+def _verify(plan: dict, service: ServiceAccess, root: Path | None, *, archived: bool) -> list[PreparedStep]:
     root = (root or workspace_root()).resolve()
     try:
         validate_contract(plan, "plan.schema.json")
@@ -191,7 +205,8 @@ def verify_plan(plan: dict, service: ServiceAccess, *, root: Path | None = None)
             raise ConfigError("plan_drift", "selected case ids changed")
         current, prepared = _freeze([available[id] for id in ids], model=plan["model"], repeat=plan["repeat"],
                                     service=service, root=root, max_requests=plan["execution"]["max_requests"],
-                                    timeout=plan["execution"]["timeout_seconds"], retest=plan["retest"])
+                                    timeout=plan["execution"]["timeout_seconds"], retest=plan["retest"],
+                                    archived_execution=plan["execution"] if archived else None)
         if current != plan:
             raise ConfigError("plan_drift", "frozen requests, assertions, applicability or execution configuration changed; create a new plan")
         return prepared

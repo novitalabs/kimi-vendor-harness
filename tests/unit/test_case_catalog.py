@@ -20,6 +20,21 @@ def test_capability_cases_have_unique_ids_sources_and_knowledge() -> None:
     assert "prompt_rendering.parser_vectors" not in ids
 
 
+def test_output_budget_counts_candidates_steps_modes_and_repeats_separately():
+    case = select_cases(load_cases(ROOT), ["共享-validate-02"])[0]
+    plan = build_plan([case], model="kimi-k31-pro")
+    assert plan["request_budget"] == 1 and plan["max_output_tokens_budget"] == 128
+    case["modes"] = ["nonstream", "stream"]
+    case["steps"].append({"request": {"messages": [{"role": "user", "content": "OK"}]},
+                          "expect": {"status": 200}})
+    plan = build_plan([case], model="kimi-k31-pro", repeat=3)
+    assert plan["request_budget"] == 2 * 2 * 3
+    assert plan["max_output_tokens_budget"] == (2 + 1) * 2 * 3 * 64
+    case["steps"][0]["request"]["n"] = 2.0
+    with pytest.raises(ConfigError, match="multi_candidate"):
+        build_plan([case], model="kimi-k31-pro")
+
+
 def test_selectors_are_capability_and_tag_oriented() -> None:
     cases = load_cases(ROOT)
     assert {case["id"] for case in select_cases(cases, ["tool_call/choice"])} >= {

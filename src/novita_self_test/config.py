@@ -51,7 +51,14 @@ def results_root(root: Path | None = None) -> Path:
     return Path(configured).expanduser().resolve() if configured else (root or workspace_root()).resolve() / "runs"
 
 
-def strict_json(text: str) -> Any:
+def strict_json(text: str, *, reject_duplicates: bool = False) -> Any:
+    def unique(pairs):
+        result = {}
+        for name, value in pairs:
+            if name in result:
+                raise ValueError("duplicate JSON field")
+            result[name] = value
+        return result
     def reject_constant(value: str) -> None:
         raise ValueError(f"non-JSON constant: {value}")
     def finite_float(value: str) -> float:
@@ -59,7 +66,8 @@ def strict_json(text: str) -> Any:
         if not math.isfinite(number):
             raise ValueError("JSON number exceeds finite range")
         return number
-    return json.loads(text, parse_constant=reject_constant, parse_float=finite_float)
+    return json.loads(text, parse_constant=reject_constant, parse_float=finite_float,
+                      object_pairs_hook=unique if reject_duplicates else None)
 
 
 def canonical_hash(value: Any) -> str:

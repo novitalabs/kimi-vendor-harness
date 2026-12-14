@@ -9,7 +9,7 @@ launched or referenced here, never reimplemented.
 
 The catalog has **144 endpoint cases** and exactly one profile, `kimi-k31-pro`
 (`status: ready`); no other Kimi model is supported. Default `smoke` is **9 cases
-/ 13 HTTP requests**. `--select all` plans **181 requests**. 54 cases are `opt_in`
+/ 13 HTTP requests**. `--select all` plans **183 requests**. 54 cases are `opt_in`
 and additionally need `--allow-opt-in`.
 
 The [thinking checks](knowledge/reasoning/README.md) cover the official
@@ -57,6 +57,12 @@ A row is `wired` (a case can fail it), `partial` (some of it is exercised), or
 `gap` (no wire case exercises it). Read `items validate` for all mandatory
 gaps and partial rows. The wire gate in `gate_summary.items` covers mandatory
 rows with witnesses and lists external results separately.
+
+For the ten [K3.1 thinking rows](docs/thinking-verification.md), replay a
+saved run with `kimi-harness items verify-thinking --run-dir "$RUN"`.
+Supply `--observations "$OBSERVATIONS"` to check independently measured
+model inputs from those same requests. This offline command reports its own
+verdict and preserves the wire report.
 
 When a report comes back, `report.items[].verdict` answers the row directly —
 `passed`, `observed`, `failed`, `partial`, `blocked`, `not_run`, or `external`. Anything

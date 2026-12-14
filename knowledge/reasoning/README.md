@@ -72,7 +72,12 @@ and no keep key. If only downstream parser settings are available, a missing
 key proves a difference at that boundary. Check the actual history in the
 rendered prompt before concluding that earlier reasoning was lost.
 
-Successful conflict requests remain observations. A 200, a model's self-report
+For [same-request verification](../../docs/thinking-verification.md), run
+`kimi-harness items verify-thinking --run-dir "$RUN" --observations "$OBSERVATIONS"`.
+Each trace, body digest and model-input record has to match a saved unit.
+The combined result can establish what a particular conflict rendered.
+
+In the original wire report, successful conflicts remain observations. A 200, a model's self-report
 and the length of generated reasoning cannot prove precedence. Component
 checks do not change the endpoint item verdicts or replace official suites.
 

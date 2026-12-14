@@ -41,7 +41,8 @@ def thinking_body(step: dict) -> dict:
     return body
 
 
-def materialize_step(step: dict, case: dict, service: ServiceAccess, mode: str, root: Path) -> dict:
+def materialize_step(step: dict, case: dict, service: ServiceAccess, mode: str, root: Path,
+                     *, token_field: str | None = None) -> dict:
     request = read_request(step, root)
     validate_step(step, request, mode=mode)
     if "message_slice" in step:
@@ -54,7 +55,7 @@ def materialize_step(step: dict, case: dict, service: ServiceAccess, mode: str, 
         # declared cap still feeds the plan budget.
         # A published fixture may pin the literal wire field even when the
         # environment selects the other alias as the default for this plan.
-        request[step.get("token_parameter") or token_parameter()] = case["max_output_tokens"]
+        request[step.get("token_parameter") or token_field or token_parameter()] = case["max_output_tokens"]
     if "thinking" in step:
         enabled, effort = step["thinking"], step.get("effort")
         if service.think_mode == "opensource":
@@ -68,13 +69,13 @@ def materialize_step(step: dict, case: dict, service: ServiceAccess, mode: str, 
     return request
 
 
-def prepare_steps(plan: dict, service: ServiceAccess, root: Path) -> list[PreparedStep]:
+def prepare_steps(plan: dict, service: ServiceAccess, root: Path, *, token_field: str | None = None) -> list[PreparedStep]:
     prepared = []
     for case in plan["cases"]:
         if case["missing_requirements"]:
             continue
         for repeat, group, index, mode, step in iter_case_steps(case, plan["repeat"]):
-            request = materialize_step(step, case, service, mode, root)
+            request = materialize_step(step, case, service, mode, root, token_field=token_field)
             expect = copy.deepcopy(step["expect"])
             # Each any_of branch that expects a success needs the same derived
             # defaults a single-branch expectation gets.

@@ -5,6 +5,9 @@
 # fails if the source and this file disagree in either direction.
 schema_version: 1
 codes:
+  - code: thinking_evidence_invalid
+    family: config
+    stage: authoring
   - code: adapter_configuration_invalid
     family: problem
     stage: component

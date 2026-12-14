@@ -94,7 +94,7 @@ def validate_bindings(registry: dict[str, Any], cases: list[dict], *, root: Path
     """Semantic checks the schema cannot express: witnesses exist, coverage is honest."""
     root = (root or workspace_root()).resolve()
     problems: list[dict] = []
-    known_cases = {case["id"] for case in cases}
+    known_cases = {case["id"]: case for case in cases}
     seen: set[str] = set()
     provenance = _provenance_ids(root)
 
@@ -112,6 +112,17 @@ def validate_bindings(registry: dict[str, Any], cases: list[dict], *, root: Path
             if case_id not in known_cases:
                 problems.append(_problem("requirements_invalid", "witness case does not exist",
                                          actual=case_id, path=[*where, "witnesses", offset]))
+        checked = set()
+        for offset, rule in enumerate(item.get("model_checks", [])):
+            case_id, step = rule["case"], rule.get("step", 0)
+            steps = known_cases.get(case_id, {}).get("steps", [])
+            if (item["entry"] != "wire" or item["coverage"] != "partial" or case_id not in witnesses
+                    or (case_id, step) in checked or step >= len(steps)
+                    or steps[step]["expect"].get("status") != 200):
+                problems.append(_problem("requirements_invalid",
+                                         "a model check needs a unique successful witness step on a partial wire row",
+                                         actual=[case_id, step], path=[*where, "model_checks", offset]))
+            checked.add((case_id, step))
         stage = item.get("stage")
         if item["entry"] == "wire":
             # The stage tag is what turns a failure into a place to look: the
