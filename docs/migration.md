@@ -1,7 +1,14 @@
-# Capability-harness migration
+# Migration to kimi-vendor-harness v1
 
-This repository intentionally moved from a K3 vendor-acceptance harness to a
-Kimi agentic capability/regression harness.
+The v1 framework uses [model contracts](model-contracts.md) to select
+requirements, tests and protocols. Existing installations keep the Python
+distribution `kimi-agentic-harness` and the `kimi-harness` command. Verify the
+installed version with `kimi-harness --version`. Regenerate frozen plans
+and consult the [file format reference](agent-use.md#machine-output) before
+using historical reports.
+
+The following notes explain which parts of the earlier K3 harness were
+retained when building the K3.1-Pro catalog.
 
 ## Retained
 

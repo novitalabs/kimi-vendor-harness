@@ -1,4 +1,4 @@
-# Bring up Kimi on a new inference framework
+# Bring up Kimi on a new engine with kimi-vendor-harness v1
 
 Implement a **verified target contract**, verify each boundary at the right
 layer, and retain a repair/regression trail. Engineering acceptance is what this
@@ -31,30 +31,29 @@ Obtain and record (do not invent):
 4. What is model format, external API contract, optional platform policy, a
    reference-framework choice, or historical/unverified guidance.
 
-Profile schema v2 has evidence-backed feature/effort claims:
+The [K3.1-Pro profile](../profiles/kimi-k31-pro.yaml) records each
+feature and effort claim with its source. For example, it requires
+support for `tool_choice=required`.
 
 ```yaml
 features:
-  共享-constrain-01:
+  tool_call.choice.required:
     expectation: required
-    evidence: ["<pinned API/source section reviewed by the maintainer>"]
+    evidence: ["sources/provenance.yaml#k31_serving_requirements"]
 ```
 
 Expectations are `required`, `optional`, `unsupported`, or `unknown`. Missing
-claims mean **unknown**. Known claims require nonempty evidence references;
-those references must be reviewed by a maintainer—the schema cannot verify a
-remote contract's truth. `authority` records checkpoint/encoder/tokenizer/API
-references and selected stream policy. Current runtime implements the explicit
-`kimi-stream-244` and `kimi-stream-k31` policies; an unknown policy needs
-implementation and negative controls, not a convenient relabeling. A non-`ready`
-profile blocks execution. Promote to ready only after checking authority and scope.
+claims mean **unknown**. Review each evidence reference. The `authority`
+section records checkpoint, encoder, tokenizer, API and protocol references.
+The v1 [protocol registry](../src/novita_self_test/protocols.py) provides
+`kimi-stream-k31` for Kimi and a bounded `openai-chat-v1` subset for
+compatible contracts. New protocols need their own implementation and
+negative controls. A provisional profile blocks execution.
 
-These are **target obligations**, not current framework support. Do not remove
-or downgrade an unimplemented required claim to make tests disappear. Removing
-it makes the requirement unknown and blocks execution. An actual contract
-change needs updated evidence and review. The K3/Flash API profiles deliberately
-do not certify checkpoint token parity; their checkpoint fields remain null.
-Unknown multimodal support has no dedicated endpoint fixture and is not a pass.
+Keep unimplemented requirements visible. Removing a required claim makes
+it unknown and blocks execution. Update the supporting evidence when the
+contract changes. The K3.1-Pro profile leaves checkpoint, encoder and
+tokenizer references unset, so token parity still needs independent evidence.
 
 ## 2. Verify components offline
 
@@ -275,9 +274,9 @@ is display-only and never a valid pass. This is bounded diagnostic evidence,
 not profiler/throughput data. Request id headers are hints; inspect the actually
 selected runtime and service logs under separately approved read-only access.
 
-K3.1 Pro checkpoint-generated goldens/API verification, dedicated multimodal
-endpoint cases, full effort/alias/schema matrices, named/parallel-tool contracts,
-full usage details and distributed scheduler/grammar-preemption coverage remain
-unverified or not implemented. Do not infer coverage from a knowledge page,
-profile claim, case count or all-green subset. Add a minimized case and negative
-control for each confirmed boundary and link evidence/source revisions.
+Check `kimi-harness items validate` for current gaps and partial coverage.
+Multimodal requests and [thinking checks](thinking-verification.md) have
+dedicated cases. A deployment still needs its own measurements, including
+pixel-level evidence for RGBA compositing and model-side records for
+thinking normalization. Retain a minimized case and negative control for
+each confirmed issue with the relevant source revisions.

@@ -1,14 +1,23 @@
-# kimi-agentic-harness
+# kimi-vendor-harness v1
 
-A contract-driven acceptance and regression harness for model serving.
-Each [model contract](docs/model-contracts.md) selects the requirements,
-cases, wire protocol, component vectors and official suites for one model
-release. The same contract can be tested on different serving engines and
-gateway routes. Accuracy and stress suites retain their own scoring.
+Test a model release against its vendor's requirements and compare the
+results across inference engines, builds and gateway routes. **v1** is the
+framework release. Its Python distribution is `kimi-agentic-harness` **1.0.0**
+and its command is `kimi-harness`.
 
-**Kimi K3.1-Pro** is the only reviewed release shipped today. Run
-`kimi-harness contracts` to inspect registered contracts without sending
-traffic. The existing CLI and default key `kimi-k31-pro` remain in place.
+## What v1 covers
+
+| Part | Responsibility |
+|---|---|
+| [Model contract](docs/model-contracts.md) | Select a vendor, model release, requirements, cases, component vectors and official suites. |
+| [Wire protocol](src/novita_self_test/protocols.py) | Compile requests and apply the checks for Kimi or the supported Chat Completions subset. |
+| [Serving target](cases/service-access.example.json) | Bind the same contract to a particular endpoint, model alias, engine build and gateway. |
+| [Evidence and verdicts](docs/agent-use.md#read-a-wire-report) | Retain redacted request receipts, assess each requirement and compare compatible runs. |
+
+**Kimi K3.1-Pro** (`kimi-k31-pro`) is the only reviewed model contract in v1.
+Multi-vendor and multi-release isolation is tested with synthetic fixtures.
+Accuracy and stress suites retain their own scoring.
+
 The K3.1 catalog has **144 endpoint cases**. Default `smoke` is **9 cases
 / 13 HTTP requests**. `--select all` plans **183 requests**. 54 cases are `opt_in`
 and additionally need `--allow-opt-in`.
@@ -29,7 +38,13 @@ UV_PROJECT_ENVIRONMENT="$HOME/.cache/kimi-agentic-harness/venv" uv sync --locked
 export PATH="$HOME/.cache/kimi-agentic-harness/venv/bin:$PATH"
 export NVST_HARNESS_PYTHON="$HOME/.cache/kimi-agentic-harness/venv/bin/python"
 export NVST_RESULTS_ROOT="$HOME/.cache/kimi-agentic-harness/runs"
+kimi-harness --version   # kimi-harness 1.0.0
+kimi-harness contracts   # local contract inventory
 ```
+
+Model releases, contract revisions and [file format numbers](docs/agent-use.md#machine-output)
+are versioned independently. Read `producer.version` in a frozen plan to
+identify the harness that generated it. Regenerate plans after upgrading.
 
 Repeat `uv sync --locked` with the same external environment to update. No KVV
 checkout, benchmark pack or shared build host is required. Framework component
@@ -190,12 +205,14 @@ official invocation.
 
 | Command | Purpose | Endpoint traffic |
 |---|---|---|
+| `--version` | Print the installed harness version | None |
 | `contracts` | List model keys, releases, contract digests, protocols and bindings | None |
 | `plan` | Select cases, inspect requirements and budgets, freeze a target | None |
 | `lint` | Validate all cases or exact files/ids with source locations | None |
 | `doctor` | Verify local configuration, credential env and saved plan | None |
 | `run` | Execute bounded endpoint cases | Requires `--execute` |
 | `items validate/entry` | Check the registries or print an external entry point | None |
+| `items verify-thinking` | Replay a saved run and check matching model-input measurements | None |
 | `component list/validate/run` | Inspect boundaries, check vectors or run a local adapter | None |
 | `parser validate/run` | Validate vectors / run an approved local parser adapter | None |
 | `renderer validate/run` | Validate goldens / compare renderer token ids | None |
@@ -251,8 +268,8 @@ Credentials, doctor success and `--execute` are not permission to send traffic.
 
 Each run writes public plan/access metadata, `report.json`, `report.md`, and
 redacted per-request evidence under `NVST_RESULTS_ROOT` (default ignored `runs/`).
-Default stdout is one versioned JSON document, including errors; `--help` and
-`plan --format summary` are human views. Exit 0 means ready/passed, 1 failed,
+Default stdout is one versioned JSON document, including errors. `--help`,
+`--version` and `plan --format summary` are human views. Exit 0 means ready/passed, 1 failed,
 2 blocked/invalid/incomplete/observed. Interpret `kind`, `status` and stable
 problem codes, not prose. Full schemas, stop rules and evidence semantics are in
 the [agent protocol](docs/agent-use.md).

@@ -1,7 +1,10 @@
-# kimi-agentic-harness
+# kimi-vendor-harness v1
 
-This repository is the engineering-acceptance and regression harness for the
-Kimi K3.1-Pro deployment. It does not implement accuracy scoring (KVV, OCRBench,
+This repository is the contract-driven engineering acceptance and regression
+harness for model serving. Use `kimi-harness --version` to identify the
+installed package. Keep model versions, contract revisions and
+[file formats](docs/agent-use.md#machine-output) distinct from the v1 release.
+It does not implement accuracy scoring (KVV, OCRBench,
 MMMU Pro, Beam) or stress/SLA runs; those are launched or referenced from their
 own environments and their numbers never enter a case oracle.
 `kimi-k31-pro` is the only reviewed release in this checkout. Do not add
@@ -9,7 +12,7 @@ profiles for other Kimi models in this migration. Keep synthetic vendor and
 release fixtures in temporary test checkouts. The [contract guide](docs/model-contracts.md)
 describes the model, protocol and deployment boundaries.
 
-- Scope assets through the selected v3 profile. Register every case file
+- Scope assets through the selected model profile. Register every case file
   explicitly. Never choose behavior from a served alias, engine name or URL.
   For Kimi, official acceptance rows live in `sources/requirements/` in two
   families: `工程验收<n>` for engineering rows and `精度验收-<job>` for accuracy

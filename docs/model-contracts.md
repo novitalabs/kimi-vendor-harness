@@ -1,10 +1,10 @@
-# Model contracts and serving targets
+# Model contracts and serving targets in kimi-vendor-harness v1
 
 A model contract is the reviewed set of obligations for a specific model
 release. A target describes where that release is served. Changing the
 engine, build or gateway should leave the acceptance criteria intact.
 
-The only shipped release today is [Kimi K3.1-Pro](../profiles/kimi-k31-pro.yaml).
+The only reviewed model contract in v1 is [Kimi K3.1-Pro](../profiles/kimi-k31-pro.yaml).
 The [isolation tests](../tests/integration/test_contract_boundaries.py) create
 synthetic contracts in temporary directories. They exercise extension points
 without claiming support for another product.
@@ -139,15 +139,13 @@ A plan alone grants no permission to send traffic. Follow the
 
 ## Compatibility and comparison
 
-- Profile schema 3 is the source of contract bindings. The CLI name and
-  Kimi case IDs remain unchanged. The model identifier is a registry key,
-  independent of the package version.
-- Frozen plan schema 6 includes the contract identity. Archived v5 plans
-  can be inspected. Regenerate them before execution. Model and target
-  overrides cannot be applied to an already frozen plan.
-- Bound endpoint reports use schema 5. Archived v4 reports remain readable
-  and two legacy reports retain their historical comparison behavior.
-  A v4/v5 pair, different contract, or different dialect is not comparable.
+- The v1 profile selects the contract bindings. The harness release,
+  model release and contract revision have separate identities. See the
+  [file format reference](agent-use.md#machine-output) for the exact
+  `schema_version` values and rules for archived files.
+- Frozen plans include the contract and target. Regenerate plans after
+  an upgrade or a change of target. Overrides cannot change a frozen plan.
+- Compare reports only within compatible contracts and dialects.
   Changes in a witness set or scenario cannot establish an item fix.
 - A suite report must match the selected contract and declared target and
   be unique for its suite. Old unbound reports cannot be attached to new

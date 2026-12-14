@@ -6,6 +6,7 @@ import tomllib
 
 import pytest
 
+from novita_self_test import __version__
 from novita_self_test.cli import main
 from novita_self_test.capability_runtime import CapabilityClient
 
@@ -25,6 +26,7 @@ def test_summary_and_json_share_model_applicability(capsys):
     summary = capsys.readouterr().out
     assert main(["plan", *options]) == 0
     plan = json.loads(capsys.readouterr().out)
+    assert plan["producer"]["version"] == __version__
     case = plan["cases"][0]
     assert case["missing_requirements"] == []
     assert f"工程验收58-01 | {case['planned_requests']} requests | applicable" in summary
@@ -212,6 +214,19 @@ def test_old_commands_and_options_are_rejected_without_traffic(args, capsys):
     output = capsys.readouterr()
     assert not output.err
     assert json.loads(output.out)["error"]["code"] == "arguments_invalid"
+
+
+def test_cli_version_matches_package_and_lock_without_loading_the_catalog(capsys, monkeypatch):
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    lock = tomllib.loads((ROOT / "uv.lock").read_text())
+    local = [p for p in lock["package"] if p["name"] == project["name"] and p.get("source") == {"editable": "."}]
+    assert [p["version"] for p in local] == [project["version"]] == [__version__]
+    monkeypatch.setattr("novita_self_test.cli.contract_catalog", lambda: pytest.fail("version loaded contracts"))
+    with pytest.raises(SystemExit) as exit_info:
+        main(["--version"])
+    assert exit_info.value.code == 0
+    captured = capsys.readouterr()
+    assert captured.out == f"kimi-harness {__version__}\n" and not captured.err
 
 
 def test_single_console_entrypoint_and_no_legacy_parser_scripts():

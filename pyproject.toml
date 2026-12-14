@@ -1,7 +1,7 @@
 [project]
 name = "kimi-agentic-harness"
-version = "0.7.0"
-description = "Kimi agentic capability and regression test harness"
+version = "1.0.0"
+description = "Contract-driven acceptance and regression testing for model serving"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.12"

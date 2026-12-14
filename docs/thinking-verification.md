@@ -1,6 +1,7 @@
 # Verify the K3.1 thinking requirements
 
-This is a scoped engineering check for ten rows of `kimi-k31-pro`. It pairs a
+In kimi-vendor-harness v1 this engineering check covers ten rows of
+`kimi-k31-pro`. It pairs a
 saved HTTP run with independent measurements taken **during that same run**.
 It sends no traffic and never changes the saved endpoint verdicts.
 

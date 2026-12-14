@@ -5,6 +5,7 @@ import argparse
 from pathlib import Path
 from typing import Sequence
 
+from . import __version__
 from .capability_runtime import run_plan
 from .case_catalog import catalog_view, lint_cases, load_cases
 from .config import ConfigError, ServiceAccess, canonical_hash, redact, safe_path, workspace_root
@@ -31,7 +32,10 @@ class ArgumentParser(argparse.ArgumentParser):
 
 
 def parser() -> argparse.ArgumentParser:
-    root = ArgumentParser(prog="kimi-harness", description="Model contract acceptance and regression tests")
+    root = ArgumentParser(prog="kimi-harness",
+                          description=f"kimi-vendor-harness v{__version__.split('.')[0]} · Model contract acceptance and regression tests")
+    root.add_argument("--version", action="version", version=f"%(prog)s {__version__}",
+                      help="print the harness version and exit")
     commands = root.add_subparsers(dest="command", required=True)
     commands.add_parser("contracts", help="list registered model contracts and their bindings (offline)")
     plan = commands.add_parser("plan", help="inspect cases and request budgets (no traffic)")

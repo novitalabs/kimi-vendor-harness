@@ -157,7 +157,7 @@ wheels = [
 
 [[package]]
 name = "kimi-agentic-harness"
-version = "0.7.0"
+version = "1.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "h2" },

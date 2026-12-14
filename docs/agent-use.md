@@ -1,7 +1,8 @@
-# Model acceptance agent guide
+# Agent guide for kimi-vendor-harness v1
 
 Use the installed `kimi-harness` CLI from the [external environment](../README.md#install).
-Record the harness commit. Run `kimi-harness contracts` first to identify
+Record the harness commit and the output of `kimi-harness --version`.
+Run `kimi-harness contracts` to identify
 the exact [model release and contract revision](model-contracts.md). This
 checkout ships `kimi-k31-pro`. Use a new bound plan for each target.
 Keep `model_family` equal to the contract key. The route alias goes in
@@ -319,7 +320,19 @@ unit count and any repeat change. Review the new plan before any execution.
 
 ## Machine output
 
-Read one JSON document from stdout, including on CLI errors. `--help` and
+The v1 framework baseline is **1.0.0**. The CLI, the Python distribution
+`kimi-agentic-harness`, `novita_self_test.__version__` and the frozen plan's
+`producer.version` identify the harness build. The model release and the
+contract revision live in `contract.release` and `contract.revision`.
+
+Each file has its own `schema_version`. The model profile uses
+[format 3](../schemas/capability-profile.schema.json). A frozen plan uses
+format 6 and a bound report uses format 5. An archived format 5 plan can
+be inspected but must be regenerated before execution. Format 4 reports
+remain readable. Compare them with other compatible format 4 reports.
+Comparing a format 4 report with a format 5 report cannot establish a fix.
+
+Read one JSON document from stdout, including on CLI errors. `--help`, `--version` and
 `plan --format summary` are human views. Keep stderr separate. Exit 0 means
 ready or passed, 1 means failed, and 2 covers blocked, invalid, incomplete or
 observed outcomes. Branch on `kind`, `schema_version`, `status` and stable
@@ -327,7 +340,7 @@ problem codes. See [problem.schema.json](../schemas/problem.schema.json).
 A killed process, missing report, malformed output or unknown request count
 requires reconciliation before retry. Never assume zero cost.
 
-| JSON kind | Version | Schema in `schemas/` |
+| JSON kind | `schema_version` | Schema in `schemas/` |
 |---|---|---|
 | `contract_catalog` | 1 | `contract-catalog.schema.json` |
 | `requirement_lint` | 1 | `requirement-lint.schema.json` |
