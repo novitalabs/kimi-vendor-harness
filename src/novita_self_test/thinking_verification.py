@@ -14,7 +14,7 @@ from pathlib import Path
 from .capability_runtime import Reply, _outcome, assert_reply, parse_reply
 from .case_catalog import load_cases
 from .config import ConfigError, canonical_hash, find_secret, safe_path, strict_json
-from .contracts import validate_contract
+from .contracts import SCHEMA_VERSION, validate_contract
 from .execution_plan import load_plan, replay_plan
 from .item_rollup import item_verdict
 from .model_contract import load_profile
@@ -202,7 +202,7 @@ def verify_thinking(directory: Path, observations: Path | None = None) -> dict:
     results, receipts = _receipts(directory, units, report, witnesses, header, by_trace)
     selected = {case["id"] for case in plan["cases"]}
     items = [_item(rows[name], selected, results, receipts) for name in scope]
-    return {"schema_version": 1, "kind": "thinking_verification", "model": plan["model"], "endpoint_requests": 0,
+    return {"schema_version": SCHEMA_VERSION, "kind": "thinking_verification", "model": plan["model"], "endpoint_requests": 0,
             "plan_sha256": plan["plan_sha256"], "observations_sha256": capture.get("sha256"), "contract": plan["contract"],
             "source": capture.get("source"), "runtime_id": capture.get("runtime_id"), "trace_header": header,
             "status": _summary(items), "mandatory_status": _summary(i for i in items if i["mandatory"]),

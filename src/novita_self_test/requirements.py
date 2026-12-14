@@ -18,6 +18,7 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
 from .config import ConfigError, find_secret, safe_path, workspace_root
+from .contracts import SCHEMA_VERSION
 from .model_contract import check_key, load_profile, read_yaml
 
 # The stages a requirement can land on. These are the pages under
@@ -331,7 +332,7 @@ def validate_report(model: str, *, root: Path | None = None) -> dict[str, Any]:
     cases = load_cases(root, model=model)
     problems = validate_documents(documents, cases, root=root)
     return {
-        "schema_version": 1, "kind": "requirement_lint",
+        "schema_version": SCHEMA_VERSION, "kind": "requirement_lint",
         "status": "failed" if problems else "passed", "endpoint_requests": 0, "model": model,
         "documents": [{"revision": document["document"]["revision"],
                        "source": document["document"]["source"],

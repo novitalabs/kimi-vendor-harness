@@ -14,6 +14,7 @@ def report(status, digest="a"*64, group=0, run="synthetic"):
 
 def test_offline_compare_fixes_regressions_and_spec_changes_are_distinct():
     result = compare(report("failed"), report("passed", run="new-runtime"))
+    assert result["schema_version"] == 1
     validate_contract(result, "comparison.schema.json")
     assert result["endpoint_requests"] == 0
     assert result["changes"][0]["transition"] == "fixed"

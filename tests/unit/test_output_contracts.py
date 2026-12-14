@@ -16,7 +16,17 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def test_all_output_schema_definitions_are_valid():
     for path in (ROOT / "schemas").glob("*.schema.json"):
-        Draft202012Validator.check_schema(json.loads(path.read_text()))
+        schema = json.loads(path.read_text())
+        Draft202012Validator.check_schema(schema)
+        # Every versioned writer, including the profile and requirement
+        # registries, starts at the same public baseline.
+        root = schema
+        if schema.get("$ref", "").startswith("#/$defs/"):
+            root = schema["$defs"][schema["$ref"].split("/")[-1]]
+        version = root.get("properties", {}).get("schema_version")
+        if version is not None:
+            assert "schema_version" in root["required"], path.name
+            assert version == {"const": 1}, path.name
 
 
 @pytest.mark.parametrize("args,schema,status", [
@@ -42,6 +52,7 @@ def test_cli_always_emits_one_schema_valid_json_document(args, schema, status, c
     captured = capsys.readouterr()
     assert captured.err == ""
     value = json.loads(captured.out)
+    assert type(value["schema_version"]) is int and value["schema_version"] == 1
     validate_contract(value, schema)
 
 

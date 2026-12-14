@@ -7,6 +7,23 @@ installed version with `kimi-harness --version`. Regenerate frozen plans
 and consult the [file format reference](agent-use.md#machine-output) before
 using historical reports.
 
+## Saved plans and reports
+
+The current release establishes v1 as the baseline for every versioned
+harness file. Keep the original bytes of historical plans and receipts.
+Editing a version number invalidates their integrity checks.
+
+- The reader recognizes archived plan formats 5 and 6 for inspection.
+  Regenerate the plan with the current checkout before execution or replay.
+- Archived endpoint report formats 4 and 5 remain readable. Compare only
+  reports of the same format with compatible contracts and scenarios.
+  A cross-format comparison cannot establish a fix or regression.
+- Changing the profile format affects the contract digest even when every
+  acceptance requirement and every compiled request stays the same. Use the
+  new contract digest for new runs and associated suite reports.
+
+## Previous catalog
+
 The following notes explain which parts of the earlier K3 harness were
 retained when building the K3.1-Pro catalog.
 

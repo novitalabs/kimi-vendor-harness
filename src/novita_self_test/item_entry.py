@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import ConfigError, ServiceAccess, find_secret, redact, workspace_root
+from .contracts import SCHEMA_VERSION
 from .requirements import load_documents
 from .model_contract import load_profile
 
@@ -66,7 +67,7 @@ def render_entry(model: str, selectors: list[str] | None, service: ServiceAccess
     if secret := find_secret(rendered):
         raise ConfigError("credential_material_forbidden", secret)
     return redact({
-        "schema_version": 1, "kind": "item_entry", "status": "blocked" if problems else "ready",
+        "schema_version": SCHEMA_VERSION, "kind": "item_entry", "status": "blocked" if problems else "ready",
         "endpoint_requests": 0, "executed": False, "scored": False,
         "model": model, "items": rendered, "problems": problems,
         "env": ({"KIMI_VENDOR_BASE_URL": "<- base_url",

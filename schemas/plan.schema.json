@@ -27,17 +27,15 @@
     "executable",
     "opt_in_cases",
     "contract_authority",
+    "contract",
     "retest",
     "documents",
     "items"
   ],
-  "if": {"properties": {"schema_version": {"const": 6}}},
-  "then": {"required": ["contract"]},
-  "else": {"not": {"required": ["contract"]}},
   "properties": {
     "contract": {"$ref": "contract.schema.json"},
     "schema_version": {
-      "enum": [5, 6]
+      "const": 1
     },
     "kind": {
       "const": "endpoint_plan"

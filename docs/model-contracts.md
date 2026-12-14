@@ -139,10 +139,8 @@ A plan alone grants no permission to send traffic. Follow the
 
 ## Compatibility and comparison
 
-- The v1 profile selects the contract bindings. The harness release,
-  model release and contract revision have separate identities. See the
-  [file format reference](agent-use.md#machine-output) for the exact
-  `schema_version` values and rules for archived files.
+- The profile, plan and report share the [v1 file format baseline](agent-use.md#machine-output).
+  The model release and contract revision retain their own identities.
 - Frozen plans include the contract and target. Regenerate plans after
   an upgrade or a change of target. Overrides cannot change a frozen plan.
 - Compare reports only within compatible contracts and dialects.

@@ -616,6 +616,7 @@ def test_frozen_agent_flow_reports_structured_failure_and_evidence(endpoint, tmp
                      "--max-requests", "2", "--out", str(plan_path)]) == 0
         plan = json.loads(capsys.readouterr().out)
         validate_contract(plan, "plan.schema.json")
+        assert plan["schema_version"] == 1
         assert plan["executable"] and plan["request_budget"] == 2
         assert main(["doctor", "--plan", str(plan_path), "--service-access", str(path)]) == 0
         validate_contract(json.loads(capsys.readouterr().out), "doctor.schema.json")
@@ -623,6 +624,7 @@ def test_frozen_agent_flow_reports_structured_failure_and_evidence(endpoint, tmp
         assert main(["run", "--plan", str(plan_path), "--service-access", str(path), "--execute"]) == 1
         report = json.loads(capsys.readouterr().out)
         validate_contract(report, "report.schema.json")
+        assert report["schema_version"] == 1
         assert len(requests) == report["actual_requests"] == 2
         assert report["plan_sha256"] == plan["plan_sha256"]
         for row in report["results"]:
@@ -630,6 +632,7 @@ def test_frozen_agent_flow_reports_structured_failure_and_evidence(endpoint, tmp
             assert row["knowledge"] and row["likely_components"]
             raw = json.loads(Path(report["run_dir"], row["evidence"]).read_text())
             validate_contract(raw, "evidence.schema.json")
+            assert raw["schema_version"] == 1
             assert raw["result"]["problems"][0]["actual"] == "unexpected"
 
 

@@ -302,6 +302,16 @@ def test_no_implicit_kimi_codec_for_a_plan_missing_its_protocol(service, monkeyp
     assert err.value.code == "contract_unknown"
 
 
+def test_internal_run_keeps_its_plan_hash_without_claiming_contract_evidence(service, monkeypatch, tmp_path):
+    spec = plan(make_case())
+    spec["plan_sha256"] = "a" * 64
+    monkeypatch.setattr(CapabilityClient, "call", lambda *a, **kw: Reply(200, content="OK", finish_reason="stop"))
+    report = run_plan(spec, service, max_requests=1, root=tmp_path)
+    assert report["schema_version"] == 1 and report["plan_sha256"] == spec["plan_sha256"]
+    assert "contract" not in report and report["items"] == report["official_suites"] == []
+    assert json.loads((Path(report["run_dir"]) / report["results"][0]["evidence"]).read_text())["schema_version"] == 1
+
+
 @pytest.mark.parametrize("reply,status", [(Reply(401, '{"error":{"message":"invalid api key"}}'), "service_invalid"), (Reply(429), "execution_invalid"), (Reply(503), "execution_invalid"), (Reply(None, errors=[WireIssue("transport_failed", "ConnectError", "transport")]), "execution_invalid")])
 def test_service_failure_stops_before_later_cases(service, monkeypatch, tmp_path, reply, status):
     calls = []

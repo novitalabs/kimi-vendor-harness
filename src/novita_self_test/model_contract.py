@@ -9,6 +9,7 @@ import yaml
 from jsonschema import Draft202012Validator
 
 from .config import ConfigError, canonical_hash, find_secret, safe_path, strict_json, workspace_root
+from .contracts import SCHEMA_VERSION
 from .protocols import resolve_protocol
 
 DEFAULT_MODEL = "kimi-k31-pro"
@@ -87,6 +88,6 @@ def catalog(root: Path | None = None) -> dict:
         rows.append({"contract": identity(model, root), "status": profile["status"],
                      "case_files": binding["case_files"], "components": sorted(binding["components"]),
                      "suites": binding["suites"], "thinking_items": binding.get("thinking_items", [])})
-    return {"kind": "contract_catalog", "schema_version": 1, "status": "ready", "endpoint_requests": 0,
+    return {"kind": "contract_catalog", "schema_version": SCHEMA_VERSION, "status": "ready", "endpoint_requests": 0,
             "default_model": DEFAULT_MODEL, "contracts": rows,
             "warning": "These are registered obligations. No deployment was contacted or certified."}

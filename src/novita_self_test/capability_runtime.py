@@ -26,7 +26,7 @@ from .config import (
     strict_json,
     workspace_root,
 )
-from .contracts import issue, oracle_validator, validate_contract
+from .contracts import SCHEMA_VERSION, issue, oracle_validator, validate_contract
 from .execution_plan import verify_plan
 from .model_contract import load_profile
 from .item_rollup import item_summary
@@ -879,7 +879,7 @@ def run_plan(plan: dict[str, Any], service: ServiceAccess, *, max_requests: int,
             result.update(status="execution_invalid", failure_class="runner_error",
                           problems=[issue("runner_error", f"runner error: {type(exc).__name__}: {exc}")])
         result["evidence"] = evidence_name
-        evidence = redact({"schema_version": 3, "kind": "endpoint_evidence", "request": request,
+        evidence = redact({"schema_version": SCHEMA_VERSION, "kind": "endpoint_evidence", "request": request,
                            "response": asdict(reply) if reply is not None else None, "expect": expect,
                            "result": result, "request_sha256": canonical_hash(request), "request_sent": request_sent,
                            "template_request_sha256": template_hash, "binding_sha256": canonical_hash(step.get("continue_from"))}, credential)
@@ -897,7 +897,7 @@ def run_plan(plan: dict[str, Any], service: ServiceAccess, *, max_requests: int,
 
         rollup = item_summary(load_documents(plan["model"], root=root), plan["cases"], results,
                               suite_results)
-    report = redact({"schema_version": 5 if "contract" in plan else 4, "kind": "endpoint_report",
+    report = redact({"schema_version": SCHEMA_VERSION, "kind": "endpoint_report",
                      "status": status, "model": plan["model"], "run_dir": str(directory),
                      "plan_sha256": plan.get("plan_sha256"), "target": service.public_dict(), "repeat": plan["repeat"],
                      **({"contract": plan["contract"]} if "contract" in plan else {}),

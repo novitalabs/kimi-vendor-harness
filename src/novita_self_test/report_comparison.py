@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .config import ConfigError, canonical_hash, strict_json
-from .contracts import validate_contract
+from .contracts import SCHEMA_VERSION, validate_contract
 
 
 def scenario_identity(case: dict, plan: dict) -> str:
@@ -25,7 +25,7 @@ def scenario_identity(case: dict, plan: dict) -> str:
 def load_report(path: Path) -> dict:
     try:
         value = strict_json(path.read_text(encoding="utf-8"), reject_duplicates=True)
-        validate_contract(value, "report.schema.json")
+        validate_contract(value, "report.schema.json", read_archive=True)
         return value
     except (OSError, ValueError, ConfigError) as exc:
         raise ConfigError("report_invalid", "cannot load endpoint report") from exc
@@ -68,7 +68,8 @@ def _engine(report: dict) -> dict:
 def same_contract(baseline: dict, candidate: dict) -> bool:
     # Two legacy reports retain their former behavior. A new report must
     # never inherit a legacy verdict or an unrelated vendor's local ids.
-    return (baseline.get("model") == candidate.get("model")
+    return (baseline.get("schema_version") == candidate.get("schema_version")
+            and baseline.get("model") == candidate.get("model")
             and (baseline.get("target") or {}).get("think_mode") == (candidate.get("target") or {}).get("think_mode")
             and baseline.get("contract") == candidate.get("contract"))
 
@@ -91,7 +92,7 @@ def target_delta(baseline: dict, candidate: dict) -> dict:
     if not same_contract(baseline, candidate):
         return {**targets, "comparable": False, "engine": {"baseline": before, "candidate": after},
                 "changed": [], "unpinned": [], "engine_unknown": not before and not after,
-                "warning": "Different or missing contract identity. No fixes or regressions can be inferred."}
+                "warning": "Report formats, contracts or dialects differ. No fixes or regressions can be inferred."}
     changed, unpinned = [], []
     for repo in sorted(set(before) | set(after)):
         left, right = before.get(repo, {}), after.get(repo, {})
@@ -187,7 +188,7 @@ def compare(baseline: dict, candidate: dict, *, scope: str = "all") -> dict:
                                   or any(unit["before"] in invalid_statuses or unit["after"] in invalid_statuses for unit in row["units"])
                                   for row in changes)
     comparison_status = "failed" if any(row["transition"] == "regressed" for row in changes) else "incomplete" if incomplete else "passed"
-    return {"schema_version": 3, "kind": "report_comparison", "status": comparison_status, "endpoint_requests": 0,
+    return {"schema_version": SCHEMA_VERSION, "kind": "report_comparison", "status": comparison_status, "endpoint_requests": 0,
             "baseline_run": baseline["run_dir"], "candidate_run": candidate["run_dir"], "changes": changes,
             "target_delta": target_delta(baseline, candidate), "item_delta": item_delta(baseline, candidate),
             "scope": scope, "not_retested": sorted(set(left) - set(right)),

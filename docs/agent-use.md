@@ -325,12 +325,15 @@ The v1 framework baseline is **1.0.0**. The CLI, the Python distribution
 `producer.version` identify the harness build. The model release and the
 contract revision live in `contract.release` and `contract.revision`.
 
-Each file has its own `schema_version`. The model profile uses
-[format 3](../schemas/capability-profile.schema.json). A frozen plan uses
-format 6 and a bound report uses format 5. An archived format 5 plan can
-be inspected but must be regenerated before execution. Format 4 reports
-remain readable. Compare them with other compatible format 4 reports.
-Comparing a format 4 report with a format 5 report cannot establish a fix.
+All current versioned files use the integer **`schema_version: 1`**.
+This includes the [model profile](../schemas/capability-profile.schema.json),
+requirement registries, plans, reports, receipts and comparisons. Use
+`kind` to distinguish the CLI documents in the table below. The version
+field belongs to harness files. Keep raw model requests and responses intact.
+
+The [archive rules](migration.md#saved-plans-and-reports) preserve the
+original identity of files created before this baseline. Always create a
+fresh plan before sending requests after an upgrade.
 
 Read one JSON document from stdout, including on CLI errors. `--help`, `--version` and
 `plan --format summary` are human views. Keep stderr separate. Exit 0 means
@@ -348,16 +351,16 @@ requires reconciliation before retry. Never assume zero cost.
 | `item_entry` | 1 | `item-entry.schema.json` |
 | `case_lint` | 1 | `lint.schema.json` |
 | `case_catalog` | 1 | `catalog.schema.json` |
-| `endpoint_plan` | 6 | `plan.schema.json` |
+| `endpoint_plan` | 1 | `plan.schema.json` |
 | `doctor` | 1 | `doctor.schema.json` |
-| `endpoint_report` | 5 | `report.schema.json` |
+| `endpoint_report` | 1 | `report.schema.json` |
 | `thinking_verification` | 1 | `thinking-verification.schema.json` |
-| `endpoint_evidence` | 3 | `evidence.schema.json` |
+| `endpoint_evidence` | 1 | `evidence.schema.json` |
 | `official_suite_catalog` | 1 | `official-suite-catalog.schema.json` |
 | `official_suite` | 1 | `official-suite.schema.json` |
 | `component_catalog` | 1 | `component-catalog.schema.json` |
 | `component_validation` / `component_report` | 1 | `component-report.schema.json` |
-| `parser_validation` / `parser_report` | 2 | `parser-report.schema.json` |
+| `parser_validation` / `parser_report` | 1 | `parser-report.schema.json` |
 | `renderer_validation` / `renderer_report` | 1 | `renderer-report.schema.json` |
-| `report_comparison` | 3 | `comparison.schema.json` |
+| `report_comparison` | 1 | `comparison.schema.json` |
 | `error` | 1 | `error.schema.json` |

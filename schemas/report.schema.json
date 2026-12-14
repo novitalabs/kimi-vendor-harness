@@ -2,13 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "additionalProperties": false,
-  "if": {"properties": {"schema_version": {"const": 5}}},
-  "then": {"required": ["contract"]},
-  "else": {"not": {"required": ["contract"]}},
+  "if": {"not": {"required": ["contract"]}},
+  "then": {"properties": {"items": {"maxItems": 0}, "official_suites": {"maxItems": 0}}},
   "properties": {
     "contract": {"$ref": "contract.schema.json"},
     "schema_version": {
-      "enum": [4, 5]
+      "const": 1
     },
     "kind": {
       "const": "endpoint_report"

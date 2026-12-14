@@ -28,7 +28,7 @@ from typing import Any
 from .config import ConfigError, ServiceAccess, canonical_hash, redact
 from .model_contract import DEFAULT_MODEL, identity, load_profile
 from .protocols import check_mode, resolve_protocol
-from .contracts import issue
+from .contracts import SCHEMA_VERSION, issue
 
 # `official` is copied from the accuracy sheet (cPoUBI), not inferred.
 #
@@ -281,7 +281,7 @@ def run_suite(name: str, *, checkout: Path, service: ServiceAccess, execute: boo
     run_extra = [*(extra or []), *(deselect_args(definition) if endpoint_only else [])]
     command = build_command(root, definition, service, python=python, extra=run_extra)
     report: dict[str, Any] = {
-        "schema_version": 1, "kind": "official_suite", "suite": name, "title": definition["title"],
+        "schema_version": SCHEMA_VERSION, "kind": "official_suite", "suite": name, "title": definition["title"],
         "contract": identity(service.model_family), "service_sha256": canonical_hash(service.public_dict()),
         "target": definition["target"], "checkout": str(root), "command": command,
         "revision": checkout_revision(root),

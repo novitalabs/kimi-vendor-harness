@@ -21,7 +21,7 @@ from .config import (
     strict_json,
     workspace_root,
 )
-from .contracts import issue
+from .contracts import SCHEMA_VERSION, issue
 from .model_contract import DEFAULT_MODEL, load_profile, read_yaml
 from .protocols import KIMI, resolve_protocol
 from .target_contract import applicability
@@ -209,7 +209,7 @@ def load_cases(root: Path | None = None, *, model: str = DEFAULT_MODEL) -> list[
 
 def lint_cases(*, model: str = DEFAULT_MODEL, files: list[str] | None = None, ids: list[str] | None = None, root: Path | None = None) -> dict:
     cases, diagnostics = _scan_cases((root or workspace_root()).resolve(), model, files, ids)
-    return {"schema_version": 1, "kind": "case_lint", "model": model, "status": "failed" if diagnostics else "passed",
+    return {"schema_version": SCHEMA_VERSION, "kind": "case_lint", "model": model, "status": "failed" if diagnostics else "passed",
             "endpoint_requests": 0, "scope": {"files": files or [], "ids": ids or [], "full_catalog": not files and not ids},
             "cases": [{"id": case["id"], "file": case["file"], "line": case["line"]} for case in cases],
             "problems": diagnostics, "warning": "Lint validates only its declared scope, not endpoint behavior or execution permission. Full plans still validate the catalog."}
@@ -263,7 +263,7 @@ def select_cases(cases: list[dict[str, Any]], selectors: list[str] | None, *,
 def catalog_view(plan: dict) -> dict:
     keys = ("id", "title", "capability", "file", "line", "role", "stage", "determinism", "obligation", "tags", "modes",
             "planned_requests", "max_output_tokens", "required_features", "missing_requirements", "source", "knowledge", "likely_components")
-    return {"schema_version": 1, "kind": "case_catalog", "status": "ready", "endpoint_requests": 0,
+    return {"schema_version": SCHEMA_VERSION, "kind": "case_catalog", "status": "ready", "endpoint_requests": 0,
             "model": plan["model"], "request_budget": plan["request_budget"], "max_output_tokens_budget": plan["max_output_tokens_budget"],
             "cases": [{key: case[key] for key in keys} for case in plan["cases"]],
             "selectors": selector_values(plan["cases"]), "warning": "Discovery view, not an executable frozen plan or authorization."}
@@ -361,7 +361,7 @@ def build_plan(cases: list[dict[str, Any]], *, model: str, repeat: int = 1,
         case.update(missing_requirements=sorted(set(missing)),
                     planned_requests=0 if missing else repeat * sum(1 for _ in iter_case_steps(case, 1)))
         entries.append(case)
-    plan = {"schema_version": 1, "model": model, "profile_status": profile["status"],
+    plan = {"schema_version": SCHEMA_VERSION, "model": model, "profile_status": profile["status"],
             "profile_notes": profile.get("notes", []), "contract_authority": profile["authority"], "repeat": repeat,
             "enabled_features": sorted(supported), "concurrency": 1, "retries": 0,
             "request_budget": sum(case["planned_requests"] for case in entries),

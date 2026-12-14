@@ -42,7 +42,7 @@ def install(root, model=OTHER, release="r1", vendor="fixture"):
     files = ["eval/fixture/sample/cases.jsonl"]
     write(root / source, {"sources": {"fixture": {"kind": "synthetic_test"}}})
     profile = {
-        "schema_version": 3, "model_id": model, "family": "fixture-chat", "status": "ready",
+        "schema_version": 1, "model_id": model, "family": "fixture-chat", "status": "ready",
         "contract": {"vendor": vendor, "release": release, "revision": "v1", "case_files": files,
                      "provenance": source, "components": {}, "suites": []},
         "features": {f: {"expectation": "required", "evidence": [source+"#fixture"]} for f in ("protocol", "streaming")},
@@ -208,7 +208,7 @@ def test_real_loopback_reports_do_not_join_across_contracts(checkout):
     assert cross["changes"][0]["transition"] == "not_comparable"
     assert cross["item_delta"] == []
     validate_contract(cross, "comparison.schema.json")
-    assert all(report["schema_version"] == 5 for report in reports)
+    assert all(report["schema_version"] == 1 for report in reports)
     legacy = copy.deepcopy(reports[0])
     del legacy["contract"]
     legacy["schema_version"] = 4
@@ -216,6 +216,17 @@ def test_real_loopback_reports_do_not_join_across_contracts(checkout):
     old.write_text(json.dumps(legacy))
     assert compare(load_report(old), reports[0])["status"] == "incomplete"
     assert compare(load_report(old), legacy)["status"] == "passed"
+    old_bound = {**reports[0], "schema_version": 5}
+    old.write_text(json.dumps(old_bound))
+    assert load_report(old) == old_bound
+    assert compare(load_report(old), old_bound)["status"] == "passed"
+    assert compare(load_report(old), reports[0])["status"] == "incomplete"
+    for malformed in ({**legacy, "schema_version": 1}, {**legacy, "schema_version": 5},
+                      {**old_bound, "schema_version": 4}, {**old_bound, "schema_version": 99}):
+        old.write_text(json.dumps(malformed))
+        with pytest.raises(ConfigError) as exc:
+            load_report(old)
+        assert exc.value.code == "report_invalid"
 
 
 def cli(root, *args, exit_code=0):
@@ -358,17 +369,27 @@ def test_a_second_kimi_revision_can_reuse_the_catalog_with_independent_rules(che
     assert different["cases"][0]["missing_requirements"] == ["effort:high:unknown"]
 
 
-def test_legacy_plans_remain_readable_without_execution(checkout):
+@pytest.mark.parametrize("version", [5, 6])
+def test_legacy_plans_remain_readable_without_execution(checkout, version):
     plan = create_plan(model=OTHER, service=target(), root=checkout)
-    del plan["contract"], plan["plan_sha256"]
-    plan["schema_version"] = 5
+    del plan["plan_sha256"]
+    if version == 5:
+        del plan["contract"]
+    plan["schema_version"] = version
     plan["plan_sha256"] = canonical_hash(plan)
     old = checkout / "archive.json"
     old.write_text(json.dumps(plan))
     assert load_plan(old) == plan
+    with pytest.raises(ConfigError):
+        validate_contract(plan, "plan.schema.json")
     with pytest.raises(ConfigError) as exc:
         verify_plan(plan, target(), root=checkout)
     assert exc.value.code == "plan_drift"
+    invalid = dict(plan, schema_version=6 if version == 5 else 5)
+    old.write_text(json.dumps(invalid))
+    with pytest.raises(ConfigError) as exc:
+        load_plan(old)
+    assert exc.value.code == "plan_invalid"
 
 
 def test_protocol_specific_assets_and_dialects_fail_closed(checkout):

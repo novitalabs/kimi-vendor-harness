@@ -42,9 +42,10 @@ kimi-harness --version   # kimi-harness 1.0.0
 kimi-harness contracts   # local contract inventory
 ```
 
-Model releases, contract revisions and [file format numbers](docs/agent-use.md#machine-output)
-are versioned independently. Read `producer.version` in a frozen plan to
-identify the harness that generated it. Regenerate plans after upgrading.
+All [versioned file formats](docs/agent-use.md#machine-output) start at
+**v1** and use the integer `schema_version: 1`. The frozen plan records the
+package version in `producer.version`. The model release and vendor contract
+revision keep their own identifiers. Regenerate plans after upgrading.
 
 Repeat `uv sync --locked` with the same external environment to update. No KVV
 checkout, benchmark pack or shared build host is required. Framework component

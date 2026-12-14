@@ -4,7 +4,7 @@
   "additionalProperties": false,
   "properties": {
     "schema_version": {
-      "const": 3
+      "const": 1
     },
     "kind": {
       "const": "endpoint_evidence"

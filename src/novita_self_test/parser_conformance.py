@@ -7,7 +7,7 @@ from typing import Any
 
 from .config import redact, strict_json, workspace_root
 from .adapter_process import exchange
-from .contracts import issue
+from .contracts import SCHEMA_VERSION, issue
 from .parser_vectors import load_vectors
 
 DEFAULT_VECTORS = workspace_root() / "eval/parser/k3-conformance.jsonl"
@@ -52,7 +52,7 @@ def equivalent(actual: Any, expected: Any) -> bool:
 
 
 def _load(vectors: Path, kind: str) -> tuple[dict, list]:
-    report = {"schema_version": 2, "kind": kind, "status": "passed", "vectors": str(vectors),
+    report = {"schema_version": SCHEMA_VERSION, "kind": kind, "status": "passed", "vectors": str(vectors),
               "vectors_sha256": None, "vector_count": 0, "trial_count": 0,
               "problems": [], "results": [], "stderr": "", "endpoint_requests": 0}
     try:

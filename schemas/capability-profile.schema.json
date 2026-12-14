@@ -15,7 +15,7 @@
   ],
   "properties": {
     "schema_version": {
-      "const": 3
+      "const": 1
     },
     "contract": {
       "type": "object", "additionalProperties": false,

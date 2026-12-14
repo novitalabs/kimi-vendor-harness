@@ -112,7 +112,7 @@ def test_an_item_without_witnesses_refuses_rather_than_planning_zero_cases(docum
 
 def test_plan_carries_the_registry_and_freezes_it(documents):
     plan = create_plan(model="kimi-k31-pro", selectors=["item:工程验收24"], root=ROOT)
-    assert plan["schema_version"] == 6
+    assert plan["schema_version"] == 1
     assert plan["contract"]["model_id"] == plan["model"]
     assert plan["contract"]["vendor"] == "moonshot"
     assert [document["revision"] for document in plan["documents"]] == [d["document"]["revision"] for d in documents]

@@ -11,7 +11,7 @@ from . import requirements as req
 from .case_catalog import build_plan, load_cases, select_cases
 from .request_preparation import MAX_RESPONSE_BYTES, PreparedStep, prepare_steps, token_parameter
 from .config import ConfigError, ServiceAccess, canonical_hash, redact, safe_path, strict_json, workspace_root
-from .contracts import validate_contract
+from .contracts import SCHEMA_VERSION, validate_contract
 from .model_contract import definition_files, identity
 from .protocols import ChatProtocol, resolve_protocol
 
@@ -118,7 +118,7 @@ def _freeze(cases: list[dict], *, model: str, repeat: int, service: ServiceAcces
     if before != _inputs(cases, model, root) or producer != producer_identity(root):
         raise ConfigError("plan_drift", "plan inputs changed during preparation; create a new plan")
     selected_ids = {case["id"] for case in plan["cases"]}
-    plan.update(schema_version=6, kind="endpoint_plan", status="ready", producer=producer, inputs=before, retest=retest,
+    plan.update(schema_version=SCHEMA_VERSION, kind="endpoint_plan", status="ready", producer=producer, inputs=before, retest=retest,
                 contract=contract,
                 documents=[{"source": document["document"]["source"], "revision": document["document"]["revision"],
                             "path": document["_path"]} for document in documents],
@@ -136,7 +136,7 @@ def _freeze(cases: list[dict], *, model: str, repeat: int, service: ServiceAcces
 def load_plan(path: Path) -> dict:
     try:
         plan = strict_json(path.read_text(encoding="utf-8"), reject_duplicates=True)
-        validate_contract(plan, "plan.schema.json")
+        validate_contract(plan, "plan.schema.json", read_archive=True)
     except (OSError, ValueError, ConfigError) as exc:
         raise ConfigError("plan_invalid", "cannot read a valid frozen plan") from exc
     return plan
@@ -157,12 +157,12 @@ def replay_plan(plan: dict, *, root: Path | None = None) -> list[PreparedStep]:
 def _verify(plan: dict, service: ServiceAccess, root: Path | None, *, archived: bool) -> list[PreparedStep]:
     root = (root or workspace_root()).resolve()
     try:
-        validate_contract(plan, "plan.schema.json")
+        validate_contract(plan, "plan.schema.json", read_archive=True)
         unsigned = {key: value for key, value in plan.items() if key != "plan_sha256"}
         if canonical_hash(unsigned) != plan["plan_sha256"]:
             raise ConfigError("plan_integrity_invalid", "plan hash differs from its content")
-        if plan["schema_version"] != 6:
-            raise ConfigError("plan_drift", "this archived plan predates contract binding; replan before execution")
+        if plan["schema_version"] != SCHEMA_VERSION:
+            raise ConfigError("plan_drift", "this archived plan predates the v1 baseline; replan before execution")
         if plan["target"] is None:
             raise ConfigError("plan_target_required", "discovery-only plan cannot execute; plan again with --service-access")
         if not plan["executable"]:

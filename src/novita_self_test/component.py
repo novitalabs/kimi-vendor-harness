@@ -18,7 +18,7 @@ from jsonschema import Draft202012Validator
 
 from .adapter_process import exchange
 from .config import ConfigError, find_secret, redact, safe_path, strict_json, workspace_root
-from .contracts import issue
+from .contracts import SCHEMA_VERSION, issue
 from .model_contract import DEFAULT_MODEL, identity, load_profile
 
 # Code defines the adapter reply shape. The selected profile owns the vectors.
@@ -159,7 +159,7 @@ def run(boundary: str, vectors: Path | None = None, adapter: str | None = None,
         raise ConfigError("component_legacy_boundary",
                           f"{boundary} keeps its own vector format; use `kimi-harness {legacy} run`",
                           expected=f"kimi-harness {legacy} validate/run", path=["boundary"])
-    report: dict[str, Any] = {"schema_version": 1, "model": model, "contract": identity(model, root),
+    report: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "model": model, "contract": identity(model, root),
                               "kind": "component_validation" if adapter is None else "component_report",
                               "status": "passed", "boundary": boundary, "stage": spec["stage"],
                               "vectors": None, "vectors_sha256": None, "vector_count": 0,

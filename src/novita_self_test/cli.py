@@ -9,7 +9,7 @@ from . import __version__
 from .capability_runtime import run_plan
 from .case_catalog import catalog_view, lint_cases, load_cases
 from .config import ConfigError, ServiceAccess, canonical_hash, redact, safe_path, workspace_root
-from .contracts import error_result, exit_code, issue, json_text, validate_contract
+from .contracts import SCHEMA_VERSION, error_result, exit_code, issue, json_text, validate_contract
 from .parser_conformance import run_adapter, validate_vectors
 from .execution_plan import create_plan, load_plan, verify_plan
 from .renderer_conformance import run as run_renderer
@@ -173,7 +173,7 @@ def _items_view(plan: dict) -> dict:
     counts: dict[str, int] = {}
     for row in rows:
         counts[row["coverage"]] = counts.get(row["coverage"], 0) + 1
-    return {"schema_version": 1, "kind": "requirement_items", "status": "ready", "endpoint_requests": 0,
+    return {"schema_version": SCHEMA_VERSION, "kind": "requirement_items", "status": "ready", "endpoint_requests": 0,
             "model": plan["model"], "documents": plan.get("documents", []), "coverage_counts": dict(sorted(counts.items())),
             "items": rows,
             "warning": "Requirement rows only. A row without a selected witness is not evidence and cannot pass."}
@@ -258,7 +258,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 validate_contract(output, "requirement-lint.schema.json")
         elif args.command == "suite":
             if args.suite_command == "list":
-                output = {"schema_version": 1, "kind": "official_suite_catalog", "status": "ready",
+                output = {"schema_version": SCHEMA_VERSION, "kind": "official_suite_catalog", "status": "ready",
                           "endpoint_requests": 0, "suites": suite_rows(args.model), "model": args.model,
                           "warning": "Official suites run from their own checkout and own their traffic; "
                                      "this repository only reads their counts."}
@@ -274,7 +274,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 validate_contract(output, "official-suite.schema.json")
         elif args.command == "component":
             if args.component_command == "list":
-                output = {"schema_version": 1, "kind": "component_catalog", "status": "ready",
+                output = {"schema_version": SCHEMA_VERSION, "kind": "component_catalog", "status": "ready",
                           "endpoint_requests": 0, "boundaries": describe_components(args.model), "model": args.model,
                           "warning": "Offline component boundaries only; endpoint behaviour needs a run."}
                 validate_contract(output, "component-catalog.schema.json")
@@ -365,7 +365,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 problems.append(issue("selected_cases_unsupported", "selected cases are not applicable", actual=unsupported))
             if plan["request_budget"] > ceiling:
                 problems.append(issue("request_budget_exceeds_ceiling", "plan exceeds request ceiling", expected=ceiling, actual=plan["request_budget"]))
-            output = {"schema_version": 1, "kind": "doctor", "status": "blocked" if problems else "passed", "model": plan["model"],
+            output = {"schema_version": SCHEMA_VERSION, "kind": "doctor", "status": "blocked" if problems else "passed", "model": plan["model"],
                       "case_count": len(plan["cases"]), "planned_requests": plan["request_budget"], "max_requests": ceiling,
                       "unsupported": unsupported, "problems": problems, "endpoint_probe": False,
                       "access_checked": args.service_access is not None, "plan_sha256": plan["plan_sha256"]}

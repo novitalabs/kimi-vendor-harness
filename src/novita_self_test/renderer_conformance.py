@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .adapter_process import exchange
 from .config import ConfigError, find_secret, redact, strict_json
-from .contracts import issue, validate_contract
+from .contracts import SCHEMA_VERSION, issue, validate_contract
 
 
 def load_vectors(path: Path) -> list[dict]:
@@ -29,7 +29,7 @@ def load_vectors(path: Path) -> list[dict]:
 
 
 def run(vectors: Path, adapter: str | None = None, timeout: float = 30) -> dict:
-    report = {"schema_version": 1, "kind": "renderer_validation" if adapter is None else "renderer_report", "status": "passed", "vectors": str(vectors),
+    report = {"schema_version": SCHEMA_VERSION, "kind": "renderer_validation" if adapter is None else "renderer_report", "status": "passed", "vectors": str(vectors),
               "vectors_sha256": None, "results": [], "problems": [], "stderr": "", "endpoint_requests": 0}
     try:
         before = vectors.read_bytes()

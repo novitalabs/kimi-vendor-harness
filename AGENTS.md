@@ -2,8 +2,9 @@
 
 This repository is the contract-driven engineering acceptance and regression
 harness for model serving. Use `kimi-harness --version` to identify the
-installed package. Keep model versions, contract revisions and
-[file formats](docs/agent-use.md#machine-output) distinct from the v1 release.
+installed package. Every current [versioned file format](docs/agent-use.md#machine-output)
+uses `schema_version: 1`. Preserve model releases, contract revisions and
+original evidence when reading archives.
 It does not implement accuracy scoring (KVV, OCRBench,
 MMMU Pro, Beam) or stress/SLA runs; those are launched or referenced from their
 own environments and their numbers never enter a case oracle.
