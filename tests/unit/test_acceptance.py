@@ -72,3 +72,14 @@ def test_measurements_cannot_repair_an_existing_http_failure(review_input):
     result = assess(**review_input)
     assert result["selected_status"] == result["engineering_status"] == result["acceptance_status"] == "failed"
     assert result["items"][0]["basis"] == "wire"
+
+
+def test_missing_deployment_preserves_retest_but_cannot_decide_acceptance(review_input):
+    review_input["deployment"] = None
+    item = review_input["checked"]["items"][0]
+    item["status"] = "failed"
+    item["checks"][0].update(status="failed", mismatches=["rendered_channel"])
+    result = assess(**review_input)
+    assert result["engineering_status"] == "incomplete"
+    assert result["retest"]["model_input_cases"] == ["c"]
+    assert result["items"][0]["basis"] == "wire"

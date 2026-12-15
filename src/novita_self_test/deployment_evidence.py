@@ -1,12 +1,22 @@
 """Offline identity checks for a single deployment window. No registry or cluster access."""
 from __future__ import annotations
 
+import re
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
 from .config import canonical_hash, find_secret
 from .saved_run import SavedRun, read_object, require
+
+
+def declared_target(run: SavedRun) -> dict:
+    """Report public labels without copying credentials, headers, URLs or local paths."""
+    target = run.plan["target"]
+    fields = ("served_model", "deployment_id", "runtime_id", "engine", "engine_version", "gateway")
+    return {k: target[k] for k in fields if target.get(k) and not find_secret(target[k])
+            and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9./_:@+-]{0,255}", target[k])
+            and "://" not in target[k]}
 
 
 def bound_export(run: SavedRun, path: Path, schema: str, cluster: str | None) -> dict:

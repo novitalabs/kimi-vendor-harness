@@ -37,7 +37,8 @@ def assess(run: SavedRun, *, gateway, engine, checked, recomputed, deployment, p
     """Aggregate mandatory engineering, official suite and external obligations separately."""
     report, plan = run.report, run.plan
     source = (checked or {}).get("source")
-    diagnostic = (source == "loopback" or ((engine or {}).get("capture") or {}).get("source") == "loopback"
+    diagnostic = (plan["target"].get("gateway") == "loopback" or source == "loopback"
+                  or ((engine or {}).get("capture") or {}).get("source") == "loopback"
                   or any(x and x["source"] == "loopback" for x in (deployment, platform, gateway)))
     identity = deployment["status"] if deployment else "unconfirmed"
     gateway_status = gateway["status"] if gateway else "not_supplied"
@@ -92,8 +93,10 @@ def assess(run: SavedRun, *, gateway, engine, checked, recomputed, deployment, p
     failed_measurements = {c["case"] for c in checks if c["mismatches"]} if recomputed else set()
     if recomputed:
         collect.update(c["case"] for c in checks if c["missing"])
-    retriable = sorted(failed_measurements) if real or (recomputed and source == "loopback") else []
-    if not retriable:
+    # A measured mismatch warrants investigation even if the deployment proof is incomplete.
+    # Only an authoritative measurement can change a requirement's acceptance verdict.
+    retriable = sorted(failed_measurements)
+    if not real:
         collect.update(failed_measurements)
     return {"wire_status": report["status"], "selected_status": selected,
             "deployment_identity_status": identity, "source_link": (deployment or {}).get("source_link", "unconfirmed"),

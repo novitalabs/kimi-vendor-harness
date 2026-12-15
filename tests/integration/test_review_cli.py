@@ -178,6 +178,8 @@ def test_platform_and_deployment_cli_preserve_wire_and_block_unmeasured_acceptan
     view = cli(0, *args)
     assert view["wire_status"] == "passed"
     assert view["evidence_sha256"]["gateway"] == canonical_hash(gateway)
+    assert view["declared_target"]["runtime_id"] == runtime
+    assert not {"base_url", "headers", "api_key_env"}.intersection(view["declared_target"])
     assert view["acceptance"]["diagnostic"]
     assert view["deployment"]["source_link"] == "unconfirmed"
     assert view["platform"]["items"]["工程验收6"]["coverage"] == "partial"

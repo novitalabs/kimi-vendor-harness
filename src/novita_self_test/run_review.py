@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .acceptance import assess
 from .config import ConfigError, canonical_hash, workspace_root
-from .deployment_evidence import deployment_identity
+from .deployment_evidence import declared_target, deployment_identity
 from .execution_plan import producer_identity
 from .contracts import SCHEMA_VERSION, validate_contract
 from .gateway import TRACE_HEADERS, correlate
@@ -91,8 +91,8 @@ def review(run: SavedRun, gateway: Path | None, thinking: Path | None,
            observations: Path | None = None, deployment: Path | None = None,
            platform: Path | None = None, gate: str = "review") -> dict:
     report = run.report
-    if expected_cluster and not gateway:
-        raise ConfigError("arguments_invalid", "--expect-cluster requires --gateway-evidence")
+    if expected_cluster and not (gateway or deployment):
+        raise ConfigError("arguments_invalid", "--expect-cluster requires gateway or deployment evidence")
     if platform and not gateway:
         raise ConfigError("arguments_invalid", "platform evidence requires a gateway export")
     raw_gateway = read_object(gateway) if gateway else None
@@ -128,10 +128,10 @@ def review(run: SavedRun, gateway: Path | None, thinking: Path | None,
             status = "failed"
         elif "incomplete" in states and status in {"passed", "observed"}:
             status = "incomplete"
-    if gate != "review" and status not in {"service_invalid", "execution_invalid", "failed"}:
+    if gate != "review" and report["status"] not in {"service_invalid", "execution_invalid", "failed"}:
+        # A synthetic mismatch can fail a diagnostic without proving a deployment failure.
         strict = acceptance[gate + "_status"]
-        if strict == "failed" or status != "incomplete":
-            status = strict
+        status = status if strict == "passed" and status in {"incomplete", "failed"} else strict
     usage = Counter()
     for receipt in run.receipts:
         for field in ("prompt_tokens", "completion_tokens"):
@@ -150,7 +150,8 @@ def review(run: SavedRun, gateway: Path | None, thinking: Path | None,
               "gate_summary": report["gate_summary"], "official_suites": report["official_suites"],
               "client_requests": len(run.receipts), "reported_usage": dict(usage),
               "gateway": joined, "thinking": focused, "engine": bound, "gate": gate,
-              "acceptance": acceptance, "deployment": identity, "platform": facts, "evidence_sha256": hashes,
+              "declared_target": declared_target(run), "deployment": identity, "platform": facts,
+              "acceptance": acceptance, "evidence_sha256": hashes,
               "scope": "Archived endpoint evidence. A gateway join verifies correspondence only. "
                        "Supplied verification results are separate from the original verdict."}
     validate_contract(result, "run-review.schema.json")
@@ -179,6 +180,9 @@ def markdown(data: dict) -> str:
         lines.extend(["", "Evidence gaps · " + ", ".join(acceptance["evidence_gaps"])])
     if acceptance["diagnostic"]:
         lines.extend(["", "**Diagnostic data present. This review cannot certify a deployment.**"])
+    if target := data["declared_target"]:
+        lines.extend(["", "## Declared target", ""])
+        lines.extend(f"- {k} · `{v}`" for k, v in target.items())
     if identity := data["deployment"]:
         lines.extend(["", "## Deployment", "",
                       f"`{identity['deployment_id']}` · {identity['cluster']} · Manifest {identity['manifest_version']}",

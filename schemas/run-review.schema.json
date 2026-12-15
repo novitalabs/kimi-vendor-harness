@@ -16,6 +16,12 @@
       "deployment":{"$ref":"#/$defs/hash"},"platform":{"$ref":"#/$defs/hash"}
     }},
     "acceptance":{"$ref":"#/$defs/acceptance"},
+    "declared_target":{"type":"object","additionalProperties":false,
+      "properties":{
+        "served_model":{"$ref":"#/$defs/id"},"deployment_id":{"$ref":"#/$defs/id"},
+        "runtime_id":{"$ref":"#/$defs/id"},"engine":{"$ref":"#/$defs/id"},
+        "engine_version":{"$ref":"#/$defs/id"},"gateway":{"$ref":"#/$defs/id"}
+      }},
     "deployment":{"oneOf":[{"$ref":"#/$defs/deployment"},{"type":"null"}]},
     "platform":{"oneOf":[{"$ref":"#/$defs/platform"},{"type":"null"}]},
     "gate_summary":{"$ref":"report.schema.json#/properties/gate_summary"},

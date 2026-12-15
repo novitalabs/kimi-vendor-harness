@@ -559,6 +559,8 @@ def test_retest_rebuilds_review_and_catches_input_only_failure(replay, linked_ar
     assert assessment["retest"]["collect_evidence"] == ["共享-validate-01"]
     assert assessment["measurements"]["reasons"] == {"engine_field_missing": 1}
     assert assessment["measurements"]["missing_fields"] == 1
+    assert main(["report", *inputs, "--gate", "engineering"]) == 2
+    assert json.loads(capsys.readouterr().out)["status"] == "incomplete"
     args = ["plan", "--retest-from-review", str(path), *inputs, "--repeat", "1"]
     assert main(args) == 0
     plan = json.loads(capsys.readouterr().out)

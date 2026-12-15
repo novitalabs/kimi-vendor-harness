@@ -27,7 +27,9 @@ verification can coexist with complete evidence. The original
 `wire_status` stays visible. An existing service or execution failure
 cannot be promoted by changing the gate.
 
-The `acceptance` object keeps the following scopes separate.
+Read `declared_target` for public labels from the frozen plan. Only
+`deployment` describes independent snapshot evidence. The `acceptance`
+object keeps the following scopes separate.
 
 - `items` shows every original verdict, reviewed verdict and evidence
   basis. `selected_status` covers explicitly requested requirements. A
@@ -164,5 +166,7 @@ does not create a request. Check the external job in its own suite.
 An empty retest returns `retest_empty`. Synthetic reviews can only produce
 unbound plans. For eligible real reviews, add the target and reviewed
 limits to generate a new bound plan. Always review the new scope and cost.
+A recomputed mismatch can still warrant a retest when deployment evidence
+is incomplete. In that case the corresponding requirement remains unverified.
 A selected retest cannot establish a full-row repair if other required
 witnesses were omitted.
