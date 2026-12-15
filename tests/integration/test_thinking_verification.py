@@ -548,8 +548,13 @@ def test_retest_rebuilds_review_and_catches_input_only_failure(replay, linked_ar
     engine = write_json(tmp_path / "joined.json", import_engine(saved, gw, write_json(tmp_path / "c.json", data)))
     inputs = ["--run-dir", str(run), "--gateway-evidence", str(gw), "--engine-evidence", str(engine)]
     path = tmp_path / "review.json"
-    assert main(["report", *inputs, "--out", str(path)]) == 1
+    handoff = tmp_path / "measured"
+    assert main(["report", *inputs, "--out", str(path), "--failure-dir", str(handoff)]) == 1
     view = json.loads(capsys.readouterr().out)
+    measurement, = json.loads((handoff / "index.json").read_bytes())["ordinals"]
+    packet = json.loads((handoff / f"{measurement:06d}" / "actual.json").read_bytes())
+    assert packet["category"] == "model_input" and packet["status"] == "passed"
+    assert {f for m in packet["measurement_mismatches"] for f in m["fields"]} == {"normalized_keep"}
     assessment = view["acceptance"]
     assert view["wire_status"] == "observed" and assessment["diagnostic"]
     assert assessment["engineering_status"] == "incomplete"
@@ -663,4 +668,96 @@ def test_retest_rejects_same_counts_with_different_upstream_ids(replay, linked_a
     alternate = write_json(tmp_path / "other-gateway.json", other)
     assert main(["plan", "--run-dir", str(run), "--gateway-evidence", str(alternate),
                  "--retest-from-review", str(before), "--repeat", "1"]) == 2
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "run_evidence_invalid"
+
+
+def test_e2e_decides_assertions_without_promoting_observations_or_needing_engine_data(
+        replay, linked_archive, tmp_path, capsys):
+    from novita_self_test.engine_evidence import import_engine
+
+    _, run, _ = replay
+    saved, gw, original = linked_archive
+    source = run / "report.json"
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    args = ["report", "--run-dir", str(run), "--gate", "e2e"]
+    assert main(args) == 0
+    review = json.loads(capsys.readouterr().out)
+    assert review["status"] == review["acceptance"]["e2e_status"] == "passed"
+    assert review["wire_status"] == "observed"
+    assert review["acceptance"]["engineering_status"] == "incomplete"
+    assert review["acceptance"]["measurements"]["missing_fields"] == 57
+    assert review["e2e"]["counts"] == {"passed": 37, "observed": 2}
+    assert len(review["e2e"]["observations"]) == 2
+    assert review["e2e"]["items"]["工程验收59"] == "passed"
+    assert review["e2e"]["items"]["工程验收58"] == "observed"
+    assert "工程验收44" in review["e2e"]["uncovered"]
+    assert review["e2e"]["findings"] == []
+
+    capture = json.loads(original.read_bytes())
+    next(r for r in capture["records"] if "n" in r["observed"])["observed"]["n"] = 2
+    engine = write_json(tmp_path / "measured.json", import_engine(
+        saved, gw, write_json(tmp_path / "different.json", capture)))
+    files = ["--gateway-evidence", str(gw), "--engine-evidence", str(engine)]
+    handoff = tmp_path / "wire"
+    path = tmp_path / "wire.json"
+    assert main(args + files + ["--failure-dir", str(handoff), "--out", str(path)]) == 0
+    measured = json.loads(capsys.readouterr().out)
+    assert measured["thinking"]["statuses"]["工程验收11"] == "failed"
+    assert measured["e2e"] == review["e2e"]
+    assert measured["acceptance"]["engineering_status"] == "incomplete"
+    assert not json.loads((handoff / "index.json").read_bytes())["ordinals"]
+    assert main(["plan", "--retest-from-review", str(path), "--run-dir", str(run), *files, "--repeat", "1"]) == 2
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "retest_empty"
+    assert hashlib.sha256(source.read_bytes()).hexdigest() == digest
+
+
+def test_e2e_log_projection_uses_final_full_id_and_keeps_pd_legs_separate(
+        replay, linked_archive, tmp_path, capsys):
+    _, run, _ = replay
+    saved, gw, _ = linked_archive
+    target = json.loads(gw.read_bytes())
+    for row in target["records"]:
+        if "upstream_completion_id" in row:
+            row["upstream_completion_id"] = "chatcmpl-" + row["upstream_completion_id"]
+    path = write_json(tmp_path / "fusion.json", target)
+    epp = write_json(tmp_path / "epp.json", {"rows": [{
+        "id": "done-1", "ordinal": 1,
+        "events": [{"action": "EPP received request"},
+                   {"action": "EPP sent request body response(s) to proxy", "target": "served-kimi-k3"},
+                   {"action": "EPP sent response body back to proxy"}],
+    }]})
+    log = tmp_path / "server.jsonl"
+    args = ["report", "--gate", "e2e", "--run-dir", str(run), "--gateway-evidence", str(path),
+            "--epp-evidence", str(epp), "--rust-logs", str(log)]
+
+    def line(role, request, engine):
+        return json.dumps({"role": role, "pod_uid": role + "-1", "cluster": "here",
+                           "message": "chat completion finished", "private": "discard-me",
+                           "fields": {"request_id": request, "model": "served-kimi-k3",
+                                      "engine_request_id": engine, "output": "discard-me"}})
+
+    lines = [line("decode", "retry-1", "wrong-engine"),
+             line("prefill", "chatcmpl-done-1", "p-1"), line("prefill", "chatcmpl-done-1", "p-2"),
+             line("decode", "chatcmpl-done-1", "d-1"), line("decode", "chatcmpl-done-10-extra", "wrong-engine")]
+    log.write_text("\n".join(lines))
+    assert main(args) == 0
+    view = json.loads(capsys.readouterr().out)
+    first = view["gateway"]["requests"][0]
+    assert first["epp_observed"] and first["epp_request_id"] == "done-1"
+    assert first["final"]["attempt"] == 2 and first["prior_attempts"][0]["attempt"] == 1
+    assert view["gateway"]["trace_header"] == "x-trace-id"
+    assert first["rust"]["status"] == "matched"
+    assert [e["engine_request_id"] for e in first["rust"]["legs"]] == ["p-1", "p-2", "d-1"]
+    assert view["request_logs"]["epp_matched"] == view["request_logs"]["rust"]["matched"] == 1
+    assert "discard-me" not in json.dumps(view) and "wrong-engine" not in json.dumps(view)
+    assert view["acceptance"]["measurements"]["missing_fields"] == 57
+    log.write_text("\n".join([*lines, lines[3]]))
+    assert main(args) == 0
+    changed = json.loads(capsys.readouterr().out)
+    assert changed["gateway"]["requests"][0]["rust"]["status"] == "ambiguous"
+    assert view["evidence_sha256"]["rust_logs"] != changed["evidence_sha256"]["rust_logs"]
+    other = json.loads(epp.read_bytes())
+    other["rows"][0]["ordinal"] = 2
+    write_json(epp, other)
+    assert main(args) == 2
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "run_evidence_invalid"

@@ -57,7 +57,9 @@ describes the model, protocol and deployment boundaries.
   budget with `--max-output-tokens` and check for server-default estimates.
   Use `--require-hard-output-budget` to reject estimates before any traffic.
   Gateway, deployment, platform and engine evidence are offline. Preserve the
-  stored endpoint verdict. See [acceptance review](docs/acceptance-review.md)
+  stored endpoint verdict. Use [the e2e gate](docs/end-to-end.md) for selected
+  HTTP assertions and redacted developer packets. Existing EPP and frontend
+  logs correlate identities only. See [acceptance review](docs/acceptance-review.md)
   for strict gates and `plan --retest-from-review`. Keep missing measurements
   in the denominator. Only verified mismatches can add a model-input retest.
   Source replay is diagnostic. Only trace-bound measurements may enter thinking verification.

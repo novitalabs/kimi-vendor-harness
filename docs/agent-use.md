@@ -14,6 +14,7 @@ describe the deployment. Never pick a contract by guessing from an alias.
 | Which case exercises a requirement? | [Find the row](#find-the-row) | None |
 | Can I check an adapter locally? | [Offline checks](#offline-checks) | None with local adapters |
 | Did thinking settings actually reach the model? | [Match recorded observations to the saved run](thinking-verification.md) | None |
+| Did the selected HTTP assertions pass? | [Review with `--gate e2e` and export developer evidence](end-to-end.md) | None |
 | Can I reproduce a wire failure? | [Freeze a plan](#freeze-a-plan), then [run it](#run-a-reviewed-plan) | Only the run sends requests |
 | Which vendor suite owns this row? | [External entries and KVV](#external-entries-and-kvv) | Preview is local. Executing a suite has its own cost |
 | Which gateway attempts correspond to this run? | [Import a redacted export and review the run](gateway-evidence.md) | None |
@@ -451,4 +452,5 @@ requires reconciliation before retry. Never assume zero cost.
 | `deployment_evidence` (input) | 1 | [deployment-evidence.schema.json](../schemas/deployment-evidence.schema.json) |
 | `platform_evidence` (input) | 1 | [platform-evidence.schema.json](../schemas/platform-evidence.schema.json) |
 | `run_review` | 1 | `run-review.schema.json` |
+| `failure_bundle` | 1 | [`failure-bundle.schema.json`](../schemas/failure-bundle.schema.json) |
 | `error` | 1 | `error.schema.json` |

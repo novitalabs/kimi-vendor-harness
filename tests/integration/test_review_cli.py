@@ -46,6 +46,9 @@ def test_service_stop_preserves_direct_failure_and_blocks_tail(local, monkeypatc
     assert r["summary"]["retest"]["not_run"] == ["工程验收1-01", "工程验收11-01"]
     failure = cli(2, "plan", "--failed-from", Path(r["run_dir"]) / "report.json", "--repeat", "1")
     assert failure["error"]["code"] == "retest_service_stopped"
+    view = cli(1, "report", "--gate", "e2e", "--run-dir", r["run_dir"])
+    assert view["e2e"]["findings"][0]["category"] == "service"
+    assert view["e2e"]["unexecuted"] == list(range(2, len(r["results"]) + 1))
     assert len(calls) == r["actual_requests"] == 1 and failure["endpoint_requests"] == 0
 
 
@@ -190,3 +193,67 @@ def test_platform_and_deployment_cli_preserve_wire_and_block_unmeasured_acceptan
     save("dep.json", {**deployment, "after": {**deployment["after"], "manifest_version": 69}})
     assert cli(2, *args)["error"]["code"] == "run_evidence_invalid"
     assert (run / "report.json").read_bytes() == original
+
+
+def test_e2e_exports_a_redacted_offline_reproduction(local, tmp_path, monkeypatch):
+    cli, access = local
+
+    def bad(self, request, **kwargs):
+        return parse_reply(400, json.dumps({"error": {"type": "invalid_request_error",
+            "param": "private-user-input", "message": "secret arbitrary body content"}}),
+            stream=False, headers={"x-trace-id": "trace-demo", "x-other": "private-header"})
+
+    monkeypatch.setattr(CapabilityClient, "call", bad)
+    original = cli(1, "run", "--execute", "--select", "共享-validate-01", "--service-access", access)
+    run = Path(original["run_dir"])
+    digest = (run / "report.json").read_bytes()
+    monkeypatch.setattr(CapabilityClient, "call", lambda *a, **kw: pytest.fail("offline review sent traffic"))
+    folder = tmp_path / "pack"
+    args = ["report", "--run-dir", run, "--gate", "e2e", "--failure-dir", folder]
+    view = cli(1, *args)
+    assert view["e2e"]["status"] == "failed" and view["endpoint_requests"] == 0
+    assert view["e2e"]["findings"][0]["category"] == "behavior"
+    row = folder / "000001"
+    packet = json.loads((row / "request-identity.json").read_bytes())
+    assert packet["trace_id"] == "trace-demo" and packet["case"] == "共享-validate-01"
+    assert packet["receipt_sha256"] == original["results"][0]["evidence_sha256"]
+    assert packet["producer"] == original["producer"] and packet["related_ordinals"] == [1]
+    clauses = json.loads((row / "expected.json").read_bytes())["requirements"]
+    assert any(c["document_source"] and c["revision"] and c["id"] == "工程验收11" for c in clauses)
+    assert "200 → 400" in (folder / "summary.md").read_text()
+    assert (folder.stat().st_mode & 0o077) == 0
+    assert json.loads((row / "actual.json").read_bytes())["http_status"] == 400
+    assert json.loads((row / "expected.json").read_bytes())["http_statuses"] == [200]
+    assert "kimi-harness plan" in (row / "reproduction.md").read_text()
+    assert (folder / "summary.md").is_file()
+    text = "".join(p.read_text() for p in folder.rglob("*") if p.is_file())
+    for private in ("secret arbitrary", "private-user-input", "private-header", "OFFLINE_HARNESS_TEST", "--execute"):
+        assert private not in text
+    assert cli(2, *args)["kind"] == "error"
+    assert (run / "report.json").read_bytes() == digest
+
+
+@pytest.mark.parametrize("case,exit_code,expected", [
+    ("工程验收58-01", 2, "observed"),
+    ("工程验收1-01", 1, "failed"),
+])
+def test_e2e_preserves_observation_only_and_disputed_contracts(case, exit_code, expected, local, monkeypatch):
+    cli, access = local
+
+    def success(self, request, **kwargs):
+        response = {"model": "fixture", "id": "example", "object": "chat.completion", "created": 1,
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": "OK",
+                                 "reasoning_content": "example"}, "finish_reason": "stop"}]}
+        return parse_reply(200, json.dumps(response), stream=False)
+
+    monkeypatch.setattr(CapabilityClient, "call", success)
+    original = cli(exit_code, "run", "--execute", "--select", case, "--service-access", access)
+    result = cli(exit_code, "report", "--gate", "e2e", "--run-dir", original["run_dir"])
+    assert result["status"] == expected
+    if expected == "observed":
+        assert result["e2e"]["observations"] == [1, 2]
+        assert result["e2e"]["findings"] == []
+    else:
+        assert [f["category"] for f in result["e2e"]["findings"]] == [
+            "source_conflict", "source_conflict", "behavior"]

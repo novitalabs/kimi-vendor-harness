@@ -12,6 +12,7 @@ and its command is `kimi-harness`.
 | [Model contract](docs/model-contracts.md) | Select a vendor, model release, requirements, cases, component vectors and official suites. |
 | [Wire protocol](src/novita_self_test/protocols.py) | Compile requests and apply the checks for Kimi or the supported Chat Completions subset. |
 | [Serving target](cases/service-access.example.json) | Bind the same contract to a particular endpoint, model alias, engine build and gateway. |
+| [Endpoint behavior and developer handoff](docs/end-to-end.md) | Review selected HTTP assertions, correlate existing request IDs and export redacted reproductions. |
 | [Gateway evidence](docs/gateway-evidence.md) | Join redacted attempts to saved receipts and report routing, retry and error rewrite evidence offline. |
 | [Engine evidence](docs/engine-evidence.md) | Replay client JSON through a local frontend or link independent measurements to final Fusion attempts. |
 | [Acceptance review](docs/acceptance-review.md) | Recompute report totals, check deployment and platform evidence, then plan a scoped retest. |
@@ -89,6 +90,11 @@ wire rows with witnesses and lists external results separately.
 Read `summary.requested`, `summary.touched` and `summary.registry` to distinguish
 requested rows, rows sharing the selected cases and the full wire catalog.
 `summary.problems` maps each failure code to its units and affected rows.
+
+For developer feedback, run `kimi-harness report --run-dir "$RUN" --gate e2e`
+with an optional `--failure-dir "$WORK/findings"`. This [offline decision](docs/end-to-end.md)
+covers the selected HTTP assertions. Use [engineering and acceptance
+review](docs/acceptance-review.md) for mandatory coverage and vendor evidence.
 
 For the ten [K3.1 thinking rows](docs/thinking-verification.md), replay a
 saved run with `kimi-harness items verify-thinking --run-dir "$RUN"`.

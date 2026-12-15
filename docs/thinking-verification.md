@@ -5,6 +5,12 @@ In kimi-vendor-harness v1 this engineering check covers ten rows of
 saved HTTP run with independent measurements taken **during that same run**.
 It sends no traffic and never changes the saved endpoint verdicts.
 
+Use [`report --gate e2e`](end-to-end.md) for selected HTTP assertions and
+developer feedback. A prompt-length comparison cannot establish an internal
+effort value or the presence of a normalized key. The [source replay](engine-evidence.md)
+can check those details during development. Keep its results separate from
+the same-request measurements below.
+
 ## Select the complete set
 
 Run this preview from a checkout with the [harness environment](../README.md#install)

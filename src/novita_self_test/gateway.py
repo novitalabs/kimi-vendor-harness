@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import defaultdict
 import hashlib
 from pathlib import Path
+import re
 
 from .config import ConfigError, find_secret
 from .contracts import SCHEMA_VERSION, validate_contract
@@ -12,6 +13,11 @@ from .saved_run import SavedRun, read_object, require
 TRACE_HEADERS = ("x-trace-id", "x-request-id", "x-msh-trace-id", "x-moongate-request-id")
 _FIELDS = ("upstream_request_id", "upstream_completion_id", "provider", "upstream_model", "upstream_request_sha256",
            "input_tokens", "output_tokens", "reasoning_tokens", "upstream_reasoning_effort", "request_body_keys")
+
+
+def valid_id(value) -> bool:
+    return (isinstance(value, str) and value.lower() not in {"null", "none"} and not find_secret(value)
+            and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9./_:@+-]{0,255}", value) is not None)
 
 
 def _validate(data: dict):
@@ -65,6 +71,12 @@ def import_fusion(run: SavedRun, path: Path, header: str) -> dict:
     return data
 
 
+def _attempt(row: dict) -> dict:
+    return {k: row[k] for k in ("attempt", "upstream_status", "upstream_completion_id",
+                                "upstream_request_id", "upstream_request_sha256",
+                                "upstream_model", "cluster", "version") if k in row}
+
+
 def correlate(run: SavedRun, data: dict, *, importing: bool = False,
               expected_cluster: str | None = None) -> dict:
     _validate(data)
@@ -108,10 +120,12 @@ def correlate(run: SavedRun, data: dict, *, importing: bool = False,
             require(final["reasoning_tokens"] == details["reasoning_tokens"], "gateway reasoning count differs")
         groups.append({"ordinal": receipt.ordinal, "trace_id": final["trace_id"],
                        "attempts": [r["upstream_status"] for r in rows if r["attempt"]],
+                       "final": _attempt(final), "prior_attempts": [_attempt(r) for r in rows[:-1]],
                        "client_status": receipt.status, "error_rewritten": bool(final.get("error_rewritten")),
                        "clusters": sorted({r["cluster"] for r in rows if r.get("cluster")})})
     status = "ready" if groups and not missing else "incomplete"
     require(importing or status == data["status"], "gateway evidence completeness flag differs")
-    return {"status": status, "source": data["source"], "matched": len(groups), "missing": missing,
+    return {"status": status, "source": data["source"], "trace_header": data["trace_header"],
+            "matched": len(groups), "missing": missing,
             "upstream_traces": sum(bool(g["attempts"]) for g in groups),
             "upstream_attempts": sum(len(g["attempts"]) for g in groups), "requests": groups}

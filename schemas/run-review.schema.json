@@ -4,16 +4,20 @@
   "type":"object","additionalProperties":false,
   "required":["kind","schema_version","endpoint_requests","status","model","contract","plan_sha256","report_sha256",
               "wire_status","summary","client_requests","reported_usage","gateway","thinking","scope"],
+  "if":{"required":["gate"],"properties":{"gate":{"const":"e2e"}}},
+  "then":{"required":["e2e","acceptance","request_logs"],"properties":{"acceptance":{"required":["e2e_status"]}}},
   "properties":{
     "kind":{"const":"run_review"},
     "schema_version":{"const":1},
     "endpoint_requests":{"const":0},
     "status":{"$ref":"report.schema.json#/properties/status"},
     "wire_status":{"$ref":"report.schema.json#/properties/status"},
-    "gate":{"enum":["review","engineering","acceptance"]},
+    "gate":{"enum":["review","e2e","engineering","acceptance"]},
+    "e2e":{"$ref":"#/$defs/e2e"},
     "evidence_sha256":{"type":"object","additionalProperties":false,"properties":{
       "gateway":{"$ref":"#/$defs/hash"},"engine":{"$ref":"#/$defs/hash"},"thinking":{"$ref":"#/$defs/hash"},
-      "deployment":{"$ref":"#/$defs/hash"},"platform":{"$ref":"#/$defs/hash"}
+      "deployment":{"$ref":"#/$defs/hash"},"platform":{"$ref":"#/$defs/hash"},
+      "epp":{"$ref":"#/$defs/hash"},"rust_logs":{"$ref":"#/$defs/hash"}
     }},
     "acceptance":{"$ref":"#/$defs/acceptance"},
     "declared_target":{"type":"object","additionalProperties":false,
@@ -37,18 +41,34 @@
     }},
     "scope":{"type":"string"},
     "engine":{"oneOf":[{"type":"null"},{"$ref":"engine-evidence.schema.json"}]},
+    "request_logs":{"type":["object","null"],"additionalProperties":false,"required":["eligible","missing_ids","ambiguous_ids"],
+      "properties":{"eligible":{"$ref":"#/$defs/count"},"missing_ids":{"$ref":"#/$defs/ordinals"},
+        "ambiguous_ids":{"$ref":"#/$defs/ordinals"},"epp_matched":{"$ref":"#/$defs/count"},
+        "rust":{"type":"object","propertyNames":{"enum":["matched","external_id_only","missing","prefill_only","ambiguous"]},
+                "additionalProperties":{"$ref":"#/$defs/count"}}}},
     "gateway":{"type":["object","null"],"additionalProperties":false,
       "required":["status","source","matched","missing","upstream_traces","upstream_attempts","requests"],
       "properties":{
         "status":{"enum":["ready","incomplete"]},
         "source":{"type":"string"},
+        "trace_header":{"$ref":"gateway-evidence.schema.json#/properties/trace_header"},
         "matched":{"$ref":"#/$defs/count"},
         "missing":{"type":"array","items":{"$ref":"#/$defs/count"}},
         "upstream_traces":{"$ref":"#/$defs/count"},
         "upstream_attempts":{"$ref":"#/$defs/count"},
         "requests":{"type":"array","items":{"type":"object","additionalProperties":false,
           "required":["ordinal","trace_id","attempts","client_status","clusters","error_rewritten"],
-          "properties":{"ordinal":{"type":"integer","minimum":1},"trace_id":{"$ref":"gateway-evidence.schema.json#/$defs/id"},
+          "properties":{
+            "final":{"$ref":"#/$defs/attempt"},
+            "prior_attempts":{"type":"array","items":{"$ref":"#/$defs/attempt"}},
+            "epp_observed":{"type":"boolean"},"epp_request_id":{"$ref":"#/$defs/id"},
+            "rust":{"type":"object","additionalProperties":false,"required":["status","legs"],"properties":{
+              "status":{"enum":["matched","external_id_only","missing","prefill_only","ambiguous"]},
+              "legs":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["role"],
+                "properties":{"role":{"enum":["engine","prefill","decode","unknown"]},
+                  "engine_request_id":{"$ref":"#/$defs/id"},"pod_uid":{"$ref":"#/$defs/id"}}}}
+            }},
+            "ordinal":{"type":"integer","minimum":1},"trace_id":{"$ref":"gateway-evidence.schema.json#/$defs/id"},
                         "attempts":{"type":"array","items":{"$ref":"gateway-evidence.schema.json#/$defs/status"}},
                         "client_status":{"type":"integer"},"clusters":{"type":"array","items":{"type":"string"}},
                         "error_rewritten":{"type":"boolean"}}
@@ -72,7 +92,36 @@
   },
   "$defs":{
     "id":{"$ref":"gateway-evidence.schema.json#/$defs/id"},
+    "attempt":{"type":"object","additionalProperties":false,"required":["attempt","upstream_status"],
+      "properties":{"attempt":{"$ref":"#/$defs/count"},"upstream_status":{"$ref":"gateway-evidence.schema.json#/$defs/status"},
+        "upstream_request_id":{"$ref":"#/$defs/id"},"upstream_completion_id":{"$ref":"#/$defs/id"},
+        "upstream_request_sha256":{"$ref":"#/$defs/hash"},"upstream_model":{"$ref":"#/$defs/id"},
+        "cluster":{"$ref":"#/$defs/id"},"version":{"$ref":"#/$defs/id"}}},
     "digest":{"$ref":"deployment-evidence.schema.json#/$defs/digest"},
+    "ordinals":{"type":"array","uniqueItems":true,"items":{"type":"integer","minimum":1}},
+    "names":{"type":"array","uniqueItems":true,"items":{"type":"string"}},
+    "e2e":{
+      "type":"object","additionalProperties":false,
+      "required":["status","diagnostic","counts","items","observations","unexecuted","uncovered","findings","scope"],
+      "properties":{
+        "status":{"$ref":"report.schema.json#/properties/status"},
+        "diagnostic":{"type":"boolean"},
+        "counts":{"type":"object","additionalProperties":{"$ref":"#/$defs/count"}},
+        "items":{"type":"object","additionalProperties":{"enum":["passed","observed","incomplete","failed",
+            "not_run","service_invalid","execution_invalid"]}},
+        "observations":{"$ref":"#/$defs/ordinals"},"unexecuted":{"$ref":"#/$defs/ordinals"},
+        "uncovered":{"$ref":"#/$defs/names"},"scope":{"type":"string"},
+        "findings":{"type":"array","items":{"type":"object","additionalProperties":false,
+          "required":["ordinal","case","status","items","category","codes"],
+          "properties":{"ordinal":{"type":"integer","minimum":1},"case":{"type":"string"},
+            "status":{"enum":["failed","inconclusive","service_invalid","execution_invalid"]},
+            "items":{"$ref":"#/$defs/names"},"codes":{"$ref":"#/$defs/names"},
+            "category":{"enum":["service","execution","source_conflict","gateway_local",
+                                 "gateway_rewrite","inconclusive","behavior"]}
+          }
+        }}
+      }
+    },
     "acceptance": {
       "type": "object",
       "additionalProperties": false,
@@ -96,6 +145,7 @@
       ],
       "properties": {
         "wire_status": {"$ref":"report.schema.json#/properties/status"},
+        "e2e_status": {"$ref":"report.schema.json#/properties/status"},
         "selected_status": {"enum":["passed","incomplete","failed"]},
         "deployment_identity_status": {"enum":["consistent","diagnostic","unconfirmed"]},
         "source_link": {"enum":["provided","unconfirmed"]},

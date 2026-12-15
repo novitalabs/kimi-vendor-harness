@@ -7,11 +7,13 @@ from pathlib import Path
 from .acceptance import assess
 from .config import ConfigError, canonical_hash, workspace_root
 from .deployment_evidence import declared_target, deployment_identity
+from .e2e import evaluate
 from .execution_plan import producer_identity
 from .contracts import SCHEMA_VERSION, validate_contract
 from .gateway import TRACE_HEADERS, correlate
 from .platform_evidence import platform_evidence
 from .reporting import evidence_lines, summarize, summary_lines
+from .request_logs import annotate
 from .saved_run import SavedRun, read_object, require
 
 
@@ -89,7 +91,8 @@ def _thinking(run: SavedRun, data: dict, engine: dict | None, recomputed: bool) 
 def review(run: SavedRun, gateway: Path | None, thinking: Path | None,
            expected_cluster: str | None = None, *, engine: Path | None = None,
            observations: Path | None = None, deployment: Path | None = None,
-           platform: Path | None = None, gate: str = "review") -> dict:
+           platform: Path | None = None, gate: str = "review", epp: Path | None = None,
+           rust_logs: Path | None = None) -> dict:
     report = run.report
     if expected_cluster and not (gateway or deployment):
         raise ConfigError("arguments_invalid", "--expect-cluster requires gateway or deployment evidence")
@@ -97,6 +100,11 @@ def review(run: SavedRun, gateway: Path | None, thinking: Path | None,
         raise ConfigError("arguments_invalid", "platform evidence requires a gateway export")
     raw_gateway = read_object(gateway) if gateway else None
     joined = correlate(run, raw_gateway, expected_cluster=expected_cluster) if gateway else None
+    logs, log_hashes = None, {}
+    if epp or rust_logs:
+        if not gateway:
+            raise ConfigError("arguments_invalid", "EPP and Rust log imports require gateway evidence")
+        logs, log_hashes = annotate(joined, raw_gateway, epp, rust_logs)
     bound = None
     if engine:
         from .engine_evidence import read_engine
@@ -119,6 +127,8 @@ def review(run: SavedRun, gateway: Path | None, thinking: Path | None,
     if selection is None and focused and recomputed:
         selection = {"requested_items": list(focused["statuses"])}
     summary = summarize(report["items"], report["results"], selection, report["stop_reason"])
+    e2e = evaluate(run, summary, joined)
+    acceptance["e2e_status"] = e2e["status"]
     status = report["status"]
     if any(x and x["status"] == "incomplete" for x in (joined, bound)) and status in {"observed", "passed"}:
         status = "incomplete"
@@ -128,7 +138,9 @@ def review(run: SavedRun, gateway: Path | None, thinking: Path | None,
             status = "failed"
         elif "incomplete" in states and status in {"passed", "observed"}:
             status = "incomplete"
-    if gate != "review" and report["status"] not in {"service_invalid", "execution_invalid", "failed"}:
+    if gate == "e2e":
+        status = e2e["status"]
+    elif gate != "review" and report["status"] not in {"service_invalid", "execution_invalid", "failed"}:
         # A synthetic mismatch can fail a diagnostic without proving a deployment failure.
         strict = acceptance[gate + "_status"]
         status = status if strict == "passed" and status in {"incomplete", "failed"} else strict
@@ -141,6 +153,7 @@ def review(run: SavedRun, gateway: Path | None, thinking: Path | None,
     # Pin normalized inputs even if two exports would display the same counters.
     inputs = {"gateway": raw_gateway, "engine": bound, "thinking": data}
     hashes = {name: canonical_hash(value) for name, value in inputs.items() if value is not None}
+    hashes.update(log_hashes)
     for name, evidence in (("deployment", identity), ("platform", facts)):
         if evidence:
             hashes[name] = evidence["sha256"]
@@ -149,9 +162,9 @@ def review(run: SavedRun, gateway: Path | None, thinking: Path | None,
               "report_sha256": run.report_sha256, "wire_status": report["status"], "summary": summary,
               "gate_summary": report["gate_summary"], "official_suites": report["official_suites"],
               "client_requests": len(run.receipts), "reported_usage": dict(usage),
-              "gateway": joined, "thinking": focused, "engine": bound, "gate": gate,
+              "gateway": joined, "thinking": focused, "engine": bound, "gate": gate, "request_logs": logs,
               "declared_target": declared_target(run), "deployment": identity, "platform": facts,
-              "acceptance": acceptance, "evidence_sha256": hashes,
+              "acceptance": acceptance, "e2e": e2e, "evidence_sha256": hashes,
               "scope": "Archived endpoint evidence. A gateway join verifies correspondence only. "
                        "Supplied verification results are separate from the original verdict."}
     validate_contract(result, "run-review.schema.json")
@@ -163,6 +176,18 @@ def markdown(data: dict) -> str:
              f" · Client requests {data['client_requests']}", "", data["scope"], "",
              f"Plan `{data['plan_sha256']}`", "", *evidence_lines(data), *summary_lines(data["summary"])]
     acceptance = data["acceptance"]
+    e2e = data["e2e"]
+    counts = " · ".join(f"{key} {n}" for key, n in e2e["counts"].items())
+    lines.extend(["", f"## End-to-end behavior · {e2e['status']}", "", e2e["scope"], "", counts,
+                  "Unexecuted ordinals · " + (", ".join(map(str, e2e["unexecuted"])) or "none"),
+                  "Observation-only successes · " + (", ".join(map(str, e2e["observations"])) or "none")])
+    if e2e["diagnostic"]:
+        lines.extend(["", "The plan declares a loopback target. Successful synthetic assertions are diagnostic only."])
+    if e2e["findings"]:
+        lines.extend(["", "| # | Case | Result | Triage | Affected items | Codes |", "|---:|---|---|---|---|---|"])
+        for f in e2e["findings"]:
+            lines.append(f"| {f['ordinal']} | {f['case']} | {f['status']} | {f['category']} | "
+                         f"{', '.join(f['items']) or '—'} | {', '.join(f['codes']) or '—'} |")
     lines.extend(["", "## Acceptance", "", f"Review gate `{data['gate']}` · Result **{data['status']}**", "",
                   "| Scope | Status |", "|---|---|"])
     lines.extend(f"| {key.removesuffix('_status').replace('_', ' ')} | {value} |"
@@ -196,10 +221,10 @@ def markdown(data: dict) -> str:
         for key, row in facts["items"].items():
             lines.append(f"- {key} · {row['coverage']} · Remaining {', '.join(row.get('missing', [])) or '—'}")
     lines.extend(["", "## Requirement decisions", "",
-                  "| Item | Mandatory | Recorded | Reviewed | Evidence |", "|---|---|---|---|---|"])
+                  "| Item | Mandatory | E2E | Recorded | Reviewed | Evidence |", "|---|---|---|---|---|---|"])
     for row in acceptance["items"]:
         lines.append(f"| {row['id']} | {'yes' if row['mandatory'] else 'no'} | "
-                     f"{row['original']} | {row['verdict']} | {row['basis']} |")
+                     f"{e2e['items'].get(row['id'], '—')} | {row['original']} | {row['verdict']} | {row['basis']} |")
     lines.extend(["", "## Follow-up", "",
                   "Mandatory items without a pass · " + (", ".join(acceptance["blockers"]) or "none")])
     for key, names in acceptance["retest"].items():
@@ -250,15 +275,26 @@ def markdown(data: dict) -> str:
             for mismatch in focus["mismatches"]:
                 lines.append(f"- {mismatch['item']} · #{mismatch['ordinal']} {mismatch['case']} · "
                              f"{', '.join(mismatch['fields'])}")
+    if logs := data["request_logs"]:
+        lines.extend(["", "## Request diagnostics", "",
+                      f"Unique final completion IDs · {logs['eligible']} · Missing {len(logs['missing_ids'])} "
+                      f"· Ambiguous {len(logs['ambiguous_ids'])}"])
+        if "epp_matched" in logs:
+            lines.append(f"EPP lifecycles · {logs['epp_matched']}")
+        if "rust" in logs:
+            lines.append("Rust logs · " + ", ".join(f"{k} {v}" for k, v in logs["rust"].items()))
     if joined := data["gateway"]:
         lines.extend(["", "## Gateway evidence", "",
                       f"Matched {joined['matched']} · Missing {len(joined['missing'])} · "
                       f"Upstream traces {joined['upstream_traces']} · Attempts {joined['upstream_attempts']}", "",
-                      "| # | Trace | Client | Upstream attempts | Clusters | Error rewritten |",
-                      "|---:|---|---:|---|---|---|"])
+                      "| # | Trace | Client | Upstream attempts | Clusters | Error rewritten | Final completion | EPP | Rust |",
+                      "|---:|---|---:|---|---|---|---|---|---|"])
         for row in joined["requests"]:
             statuses = " → ".join(str(x) if x is not None else "unknown" for x in row["attempts"])
+            epp = {True: "matched", False: "missing"}.get(row.get("epp_observed"), "—")
+            rust = row.get("rust", {}).get("status", "—")
+            completion = row["final"].get("upstream_completion_id", "—")
             lines.append(f"| {row['ordinal']} | `{row['trace_id']}` | {row['client_status']} | "
                          f"{statuses or 'no attempt'} | {', '.join(row['clusters']) or '—'} | "
-                         f"{'yes' if row['error_rewritten'] else '—'} |")
+                         f"{'yes' if row['error_rewritten'] else '—'} | `{completion}` | {epp} | {rust} |")
     return "\n".join(lines) + "\n"

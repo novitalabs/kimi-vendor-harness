@@ -183,11 +183,14 @@ def parser() -> argparse.ArgumentParser:
     ingest.add_argument("--trace-header", choices=TRACE_HEADERS, default="x-trace-id")
     report = commands.add_parser("report", help="summarize receipt-bound v1 evidence offline")
     report.add_argument("--run-dir", required=True, type=Path)
+    report.add_argument("--failure-dir", type=Path, help="write redacted developer handoffs to a new directory")
     report.add_argument("--format", choices=("json", "markdown"), default="json")
-    report.add_argument("--gate", choices=("review", "engineering", "acceptance"), default="review",
-                        help="exit on the ordinary review, all mandatory engineering rows or all obligations")
+    report.add_argument("--gate", choices=("review", "e2e", "engineering", "acceptance"), default="review",
+                        help="decide the review, selected external behavior, mandatory engineering rows or all obligations")
     for command in (report, plan):
         command.add_argument("--gateway-evidence", type=Path, help="normalized gateway evidence")
+        command.add_argument("--epp-evidence", type=Path, help="optional llm-d EPP lifecycle export")
+        command.add_argument("--rust-logs", type=Path, help="existing Rust Frontend completion logs in JSONL")
         command.add_argument("--thinking-verification", type=Path, help="saved thinking verification")
         command.add_argument("--expect-cluster", help="check each forwarded attempt against this cluster")
         command.add_argument("--engine-evidence", type=Path)
@@ -206,7 +209,7 @@ def parser() -> argparse.ArgumentParser:
 def _review(args, run, gate):
     return review(run, args.gateway_evidence, args.thinking_verification, args.expect_cluster,
                   engine=args.engine_evidence, observations=args.observations, deployment=args.deployment_evidence,
-                  platform=args.platform_evidence, gate=gate)
+                  platform=args.platform_evidence, gate=gate, epp=args.epp_evidence, rust_logs=args.rust_logs)
 
 
 def _retest_source(args, service):
@@ -222,7 +225,8 @@ def _retest_source(args, service):
         if assessment["diagnostic"] and service:
             raise ConfigError("arguments_invalid", "synthetic reviews can only produce unbound diagnostic plans")
         return run.report, {"review_sha256": canonical_hash(checked),
-                            "model_input_cases": assessment["retest"]["model_input_cases"],
+                            "model_input_cases": ([] if checked["gate"] == "e2e"
+                                                  else assessment["retest"]["model_input_cases"]),
                             "diagnostic": assessment["diagnostic"]}
     return load_report(args.failed_from), {}
 
@@ -352,6 +356,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 text = json_text(output)
             else:
                 output = _review(args, run, args.gate)
+                if args.failure_dir:
+                    from .failure_bundle import export_failures
+                    if args.out and (args.out.exists() or args.out.resolve().is_relative_to(args.failure_dir.resolve())):
+                        raise ConfigError("arguments_invalid", "use a fresh report path outside the failure directory")
+                    export_failures(run, output, args.failure_dir)
                 text = markdown(output) if args.format == "markdown" else json_text(output)
             if args.out:
                 with args.out.open("x", encoding="utf-8") as destination:
@@ -412,7 +421,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             retest = None
             if not args.retest_from_review and any((args.run_dir, args.gateway_evidence, args.engine_evidence,
                                                    args.thinking_verification, args.observations, args.expect_cluster,
-                                                   args.deployment_evidence, args.platform_evidence)):
+                                                   args.deployment_evidence, args.platform_evidence,
+                                                   args.rust_logs, args.epp_evidence)):
                 raise ConfigError("arguments_invalid", "plan evidence options require --retest-from-review")
             if args.failed_from or args.retest_from_review:
                 if args.select or args.filter or args.exclude:

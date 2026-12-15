@@ -4,6 +4,10 @@ Both commands operate on saved files. No credentials, service connection,
 log API or re-execution are required. Keep the complete original run
 directory. A standalone report cannot supply receipt hashes or traces.
 
+For optional EPP lifecycle and Rust completion events, see
+[correlating existing IDs](end-to-end.md#add-existing-routing-evidence-when-available).
+Those logs add diagnostic context without changing the recorded HTTP verdict.
+
 ## Review an endpoint run
 
 ```bash

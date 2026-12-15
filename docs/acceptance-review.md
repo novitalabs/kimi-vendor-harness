@@ -8,6 +8,7 @@ output path for every review. Run the commands from the harness checkout.
 
 ```bash
 kimi-harness report --run-dir "$RUN" --out "$WORK/review.json"
+kimi-harness report --run-dir "$RUN" --gate e2e --failure-dir "$WORK/findings"
 kimi-harness report --run-dir "$RUN" --gate engineering --format markdown
 kimi-harness report --run-dir "$RUN" --gate acceptance
 ```
@@ -15,6 +16,7 @@ kimi-harness report --run-dir "$RUN" --gate acceptance
 | Gate | Question | What can withhold a pass |
 |---|---|---|
 | `review` (default) | What did the recorded wire run and any supplied checks show? | HTTP failures, incomplete joins and recomputed verification results. Read the other gates for coverage. |
+| [`e2e`](end-to-end.md) | Did the selected HTTP assertions pass? | Failed, inconclusive or unexecuted units, service or runner failures, a declared loopback or only observations. |
 | `engineering` | Do all mandatory engineering requirements have passing evidence on this deployment? | Missing or partial rows, unconfirmed runtime, missing measurements, diagnostic evidence and unresolved routes. |
 | `acceptance` | Are the engineering gate and all mandatory external obligations satisfied? | Any engineering blocker or absent, partial, blocked or failed external result. |
 
@@ -159,9 +161,11 @@ the original review. Omit `--gate` from the plan command. It is read from
 the archived review.
 
 `acceptance.retest` separates whole HTTP cases, mismatched model-input
-cases, cases needing more existing evidence and external jobs. The plan
-selects the union of failed or unfinished wire cases and supported
-measurement mismatches, with all steps and modes. Missing evidence alone
+cases, cases needing more existing evidence and external jobs. For an
+`e2e` review the plan selects failed or unfinished wire cases only.
+Other gates also include supported measurement mismatches. Each selected
+case keeps all steps and modes. Reuse the same `--epp-evidence` and
+`--rust-logs` inputs if the review used them. Missing evidence alone
 does not create a request. Check the external job in its own suite.
 An empty retest returns `retest_empty`. Synthetic reviews can only produce
 unbound plans. For eligible real reviews, add the target and reviewed
