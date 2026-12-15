@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @pytest.fixture
 def checkout(tmp_path, monkeypatch):
-    for name in ("src", "schemas", "capabilities", "knowledge", "profiles", "sources"):
+    for name in ("src", "schemas", "eval", "knowledge", "profiles", "sources"):
         shutil.copytree(ROOT / name, tmp_path / name, ignore=shutil.ignore_patterns("__pycache__"))
     for name in ("pyproject.toml", "uv.lock"):
         shutil.copyfile(ROOT / name, tmp_path / name)
@@ -30,9 +30,9 @@ def checkout(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("fault", ["tools", "finish", "reasoning", "implicit_effort", "observation_role", "observation_determinism"])
 def test_semantic_contradictions_block_frozen_plans(checkout, fault):
-    path = checkout / "capabilities/tool_call/choice/cases.jsonl"
+    path = checkout / "eval/constrain/cases.jsonl"
     cases = [json.loads(line) for line in path.read_text().split("\n") if line]
-    case = next(row for row in cases if row["id"] == "tool_call.choice.required")
+    case = next(row for row in cases if row["id"] == "共享-constrain-01")
     step = case["steps"][0]
     if fault == "tools":
         step["expect"]["tools"] = "none"
@@ -47,32 +47,42 @@ def test_semantic_contradictions_block_frozen_plans(checkout, fault):
     else:
         case["determinism"] = "observation"
     path.write_text("".join(json.dumps(row) + "\n" for row in cases))
-    access = ServiceAccess.from_dict({"model_family": "kimi-k3", "base_url": "http://127.0.0.1:1/v1", "served_model": "fake",
+    access = ServiceAccess.from_dict({"model_family": "kimi-k31-pro", "base_url": "http://127.0.0.1:1/v1", "served_model": "fake",
                                       "api_key_env": "AUTHOR_NO_KEY", "headers": {}, "think_mode": "opensource"})
     with pytest.raises(ConfigError) as exc:
-        create_plan(model="kimi-k3", selectors=[case["id"]], service=access, root=checkout)
+        create_plan(model="kimi-k31-pro", selectors=[case["id"]], service=access, root=checkout)
     assert exc.value.code == "case_invalid"
 
 
 def test_focused_lint_is_local_but_full_plan_still_fails_closed(checkout):
-    bad = checkout / "capabilities/error_handling/schema/cases.jsonl"
+    bad = checkout / "eval/validate/cases.jsonl"
+    existing = bad.read_text().splitlines()
     bad.write_text(bad.read_text() + "{broken JSON\n")
-    result = lint_cases(files=["capabilities/tool_call/choice/cases.jsonl"], ids=["tool_call.choice.required"], root=checkout)
+    result = lint_cases(files=["eval/constrain/cases.jsonl"], ids=["共享-constrain-01"], root=checkout)
     validate_contract(result, "lint.schema.json")
     assert result["status"] == "passed" and not result["scope"]["full_catalog"]
-    assert result["cases"][0]["line"] == 2
+    # The reported line is where the case actually sits; computing it keeps the
+    # assertion about the locator rather than about a file's current ordering.
+    expected = next(number for number, line in
+                    enumerate((checkout / "eval/constrain/cases.jsonl").read_text().splitlines(), 1)
+                    if '"共享-constrain-01"' in line)
+    assert result["cases"][0]["line"] == expected
     with pytest.raises(ConfigError) as exc:
-        create_plan(model="kimi-k3", selectors=["tool_call.choice.required"], root=checkout)
-    assert exc.value.path == ["capabilities/error_handling/schema/cases.jsonl", 4]
+        create_plan(model="kimi-k31-pro", selectors=["共享-constrain-01"], root=checkout)
+    assert exc.value.path == ["eval/validate/cases.jsonl", len(existing) + 1]
     full = lint_cases(root=checkout)
     assert full["status"] == "failed" and full["scope"]["full_catalog"]
 
 
 def test_lint_collects_structured_paths_and_semantic_errors(checkout):
-    path = checkout / "capabilities/tool_call/choice/cases.jsonl"
+    path = checkout / "eval/constrain/cases.jsonl"
     rows = [json.loads(line) for line in path.read_text().split("\n") if line]
-    rows[0]["steps"][0]["expect"]["tools"] = "required"
-    rows[1]["max_output_tokens"] = 0
+    # tool_choice=none while the case claims tools are required is the fault.
+    tool_row = next(row for row in rows
+                    if row["steps"][0].get("request", {}).get("tool_choice") == "none")
+    cap_row = next(row for row in rows if row is not tool_row)
+    tool_row["steps"][0]["expect"]["tools"] = "required"
+    cap_row["max_output_tokens"] = 0
     path.write_text("".join(json.dumps(row) + "\n" for row in rows))
     report = lint_cases(files=[path.relative_to(checkout).as_posix()], root=checkout)
     assert report["status"] == "failed"
@@ -81,9 +91,10 @@ def test_lint_collects_structured_paths_and_semantic_errors(checkout):
 
 
 def test_schema_data_ref_is_allowed_but_real_external_ref_is_rejected(checkout):
-    path = checkout / "capabilities/structured_output/cases.jsonl"
+    path = checkout / "eval/structured/cases.jsonl"
     rows = [json.loads(line) for line in path.read_text().split("\n") if line]
-    schema = rows[1]["steps"][0]["expect"]["content_schema"]
+    owner = next(row for row in rows if "content_schema" in row["steps"][0].get("expect", {}))
+    schema = owner["steps"][0]["expect"]["content_schema"]
     schema["examples"] = [{"$ref": "literal data"}]
     path.write_text("".join(json.dumps(row) + "\n" for row in rows))
     assert lint_cases(root=checkout)["status"] == "passed"
@@ -96,13 +107,13 @@ def test_schema_data_ref_is_allowed_but_real_external_ref_is_rejected(checkout):
 
 def test_explicit_unknown_effort_blocks_verified_target(checkout):
     import yaml
-    path = checkout / "profiles/kimi-k3.yaml"
+    path = checkout / "profiles/kimi-k31-pro.yaml"
     profile = yaml.safe_load(path.read_text())
     profile["efforts"]["max"] = {"expectation": "unknown", "evidence": []}
     path.write_text(yaml.safe_dump(profile))
-    access = ServiceAccess.from_dict({"model_family": "kimi-k3", "base_url": "http://127.0.0.1:1/v1", "served_model": "fake",
+    access = ServiceAccess.from_dict({"model_family": "kimi-k31-pro", "base_url": "http://127.0.0.1:1/v1", "served_model": "fake",
                                       "api_key_env": "AUTHOR_NO_KEY", "headers": {}, "think_mode": "opensource"})
-    plan = create_plan(model="kimi-k3", selectors=["reasoning.effort"], service=access, root=checkout)
+    plan = create_plan(model="kimi-k31-pro", selectors=["共享-sample-03"], service=access, root=checkout)
     assert not plan["executable"] and plan["request_budget"] == 0
     assert "effort:max:unknown" in plan["cases"][0]["missing_requirements"]
     with pytest.raises(ConfigError) as exc:
@@ -112,7 +123,7 @@ def test_explicit_unknown_effort_blocks_verified_target(checkout):
 
 @pytest.mark.parametrize("raw", ['[]', '{"id":[]}', '{"id":"broken"}', '{bad JSON'])
 def test_lint_malformed_records_remain_structured_diagnostics(checkout, raw):
-    path = checkout / "capabilities/protocol/cases.jsonl"
+    path = checkout / "eval/validate/cases.jsonl"
     path.write_text(raw + "\n")
     report = lint_cases(files=[path.relative_to(checkout).as_posix()], root=checkout)
     validate_contract(report, "lint.schema.json")
@@ -132,16 +143,16 @@ def test_template_has_one_valid_source_case_and_no_execution_metadata():
 
 
 @pytest.mark.parametrize(("case_id", "change", "path"), [
-    ("streaming.first_frame", {"mode": "nonstream"}, ["expect", "stream_checks"]),
-    ("streaming.first_frame", {"expect": {"status": 400, "stream_checks": {"first_frame": True}}}, ["expect", "stream_checks"]),
-    ("streaming.internal_content", {"request": {"messages": [{"role": "user", "content": "test"}]}}, ["request", "stream_options"]),
-    ("streaming.logprobs", {"request": {"messages": [{"role": "user", "content": "test"}], "logprobs": True, "top_logprobs": 21}}, ["request", "top_logprobs"]),
-    ("streaming.no_content_after_tools", {"request": {"messages": [{"role": "user", "content": "test"}]}}, ["request", "tool_choice"]),
-    ("streaming.channel_exclusivity", {"request": {"messages": [{"role": "user", "content": "test"}], "tool_choice": "auto"}}, ["request", "tool_choice"]),
+    ("共享-assemble-03", {"mode": "nonstream"}, ["expect", "stream_checks"]),
+    ("共享-assemble-03", {"expect": {"status": 400, "stream_checks": {"first_frame": True}}}, ["expect", "stream_checks"]),
+    ("共享-render-02", {"request": {"messages": [{"role": "user", "content": "test"}]}}, ["request", "stream_options"]),
+    ("工程验收48-01", {"request": {"messages": [{"role": "user", "content": "test"}], "logprobs": True, "top_logprobs": 21}}, ["request", "top_logprobs"]),
+    ("工程验收50-01", {"request": {"messages": [{"role": "user", "content": "test"}]}}, ["request", "tool_choice"]),
+    ("共享-assemble-01", {"request": {"messages": [{"role": "user", "content": "test"}], "tool_choice": "auto"}}, ["request", "tool_choice"]),
 ])
 def test_stream_check_mismatches_are_author_errors(checkout, case_id, change, path):
-    file = "capabilities/streaming/cases.jsonl"
     case = next(case for case in load_cases(checkout) if case["id"] == case_id)
+    file = f"eval/{case['stage']}/cases.jsonl"
     case["steps"][0].update(change)
     for field in ("file", "line", "request_budget"):
         del case[field]
@@ -152,5 +163,5 @@ def test_stream_check_mismatches_are_author_errors(checkout, case_id, change, pa
 
 
 def test_committed_cases_remain_semantically_consistent():
-    assert len(load_cases()) == 68
+    assert len(load_cases()) == 145
     assert lint_cases()["status"] == "passed"

@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "requirement-lint.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "kind", "status", "endpoint_requests", "model", "documents",
+               "coverage", "mandatory_gaps", "unmapped_cases", "problems", "warning"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "kind": {"const": "requirement_lint"},
+    "status": {"enum": ["passed", "failed"]},
+    "endpoint_requests": {"const": 0},
+    "model": {"type": "string"},
+    "documents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["revision", "source", "path", "items"],
+        "properties": {
+          "revision": {"type": "string"},
+          "source": {"type": "string"},
+          "path": {"type": "string"},
+          "items": {"type": "integer", "minimum": 0}
+        }
+      }
+    },
+    "coverage": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+    "mandatory_gaps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "revision", "group", "entry", "coverage", "stage", "reason", "notes", "method"],
+        "properties": {
+          "id": {"type": "string"},
+          "revision": {"type": "string"},
+          "group": {"enum": ["feature", "precision", "operations"]},
+          "entry": {"enum": ["wire", "external"]},
+          "coverage": {"enum": ["partial", "gap"]},
+          "stage": {"type": ["string", "null"]},
+          "reason": {"type": ["string", "null"]},
+          "notes": {"type": ["string", "null"]},
+          "method": {"type": ["string", "null"]}
+        }
+      }
+    },
+    "unmapped_cases": {"type": "array", "items": {"type": "string"}},
+    "problems": {"type": "array", "items": {"$ref": "problem.schema.json"}},
+    "warning": {"type": "string"}
+  }
+}

@@ -1,21 +1,155 @@
-schema_version: 2
+schema_version: 1
 model_id: kimi-k31-pro
 family: kimi-k31
-status: provisional
-features: {}
-efforts: {}
+status: ready
+contract:
+  vendor: moonshot
+  release: k3.1-pro
+  # Version of this reviewed acceptance definition, independent of the engine build.
+  revision: "2026-12-15.1"
+  provenance: sources/provenance.yaml
+  case_files:
+    - eval/assemble/cases.jsonl
+    - eval/constrain/cases.jsonl
+    - eval/normalize/cases.jsonl
+    - eval/render/cases.jsonl
+    - eval/sample/cases.jsonl
+    - eval/structured/cases.jsonl
+    - eval/tool/cases.jsonl
+    - eval/usage/cases.jsonl
+    - eval/validate/cases.jsonl
+  components:
+    render: null
+    parse: eval/parser/k3-conformance.jsonl
+    normalize: components/normalize/vectors.jsonl
+    thinking: components/thinking/vectors.jsonl
+    constrain: components/constrain/vectors.jsonl
+    assemble: components/assemble/vectors.jsonl
+    usage: components/usage/vectors.jsonl
+  usage_policy:
+    default_output_tokens: 131072
+    completion_tokens: pending_channel_prefix
+  suite_source: kimi_vendor_verifier_checkout
+  suites: [k3-features, prompt-tokens, params, tool-call-json-schema, toolcall-reject-cases]
+  # Flat unions of reviewed selectors. The thinking group is derived from thinking_items below.
+  test_groups:
+    smoke: [smoke]
+    sampling: ["item:工程验收1", "item:工程验收2", "item:工程验收11", "item:工程验收29", "tag:sampling"]
+    streaming-p0: ["item:工程验收1[4-9]", "item:工程验收2?", "item:工程验收3[01]"]
+    streaming-p1: ["item:工程验收3[2-9]", "item:工程验收4?", "item:工程验收5[01]"]
+    tool-calling: ["item:工程验收13", "item:工程验收16", "item:工程验收26", "item:工程验收27", "item:工程验收39", "item:工程验收40", "item:工程验收49", "item:工程验收50", "item:工程验收53", "item:工程验收55", "item:工程验收56"]
+    structured-output: ["item:工程验收57"]
+    usage: ["item:工程验收7", "item:工程验收14", "item:工程验收15", "item:工程验收17", "item:工程验收31", "item:工程验收45", "item:工程验收46", "item:工程验收54"]
+    multimodal: ["item:工程验收60", "tag:image"]
+    attachments: ["tag:attachment"]
+    attachment-source: ["tag:attachment-source"]
+    attachment-redacted: ["tag:attachment-redacted"]
+    engineering: ["item:工程验收*"]
+    regression: ["tag:regression"]
+  thinking_items: [工程验收0, 工程验收1, 工程验收3, 工程验收10, 工程验收11, 工程验收12, 工程验收25, 工程验收38, 工程验收58, 工程验收59]
+# Obligations from the official K3.1 vendor contract, not a progress report on
+# any framework. Each claim cites the reviewed section it came from.
+features:
+  protocol:
+    expectation: required
+    evidence: &serving
+    - sources/provenance.yaml#k31_serving_requirements
+  tool_call:
+    expectation: required
+    evidence: *serving
+  tool_call.schema:
+    expectation: required
+    evidence: *serving
+  tool_call.choice.none:
+    expectation: required
+    evidence: *serving
+  tool_call.choice.auto:
+    expectation: required
+    evidence: *serving
+  tool_call.choice.required:
+    expectation: required
+    evidence: *serving
+  tool_call.dynamic_tools:
+    expectation: required
+    evidence: &features
+    - sources/provenance.yaml#k31_new_model_features
+  platform.dynamic_tool_validation:
+    expectation: optional
+    evidence: *features
+  structured_output:
+    expectation: required
+    evidence: *serving
+  structured_output.text:
+    expectation: required
+    evidence: *serving
+  structured_output.json_object:
+    expectation: required
+    evidence: *serving
+  structured_output.json_schema:
+    expectation: required
+    evidence: *serving
+  reasoning:
+    expectation: required
+    evidence: *serving
+  reasoning.disable:
+    expectation: required
+    evidence: *serving
+  streaming:
+    expectation: required
+    evidence: &stream
+    - sources/provenance.yaml#k31_stream_spec
+  prompt_rendering:
+    expectation: required
+    evidence: *serving
+  usage:
+    expectation: required
+    evidence: *serving
+  conversation_state:
+    expectation: required
+    evidence: *serving
+  multimodal:
+    expectation: required
+    evidence: &images
+    - sources/provenance.yaml#k31_image_payloads
+  error_handling:
+    expectation: required
+    evidence: *serving
+# Three tiers on thinking.effort. Acceptance of another value on the
+# compatibility field reasoning_effort does not expand the official set.
+efforts:
+  low:
+    expectation: required
+    evidence: *features
+  high:
+    expectation: required
+    evidence: *features
+  max:
+    expectation: required
+    evidence: *features
 authority:
   checkpoint: null
   encoder: null
   tokenizer: null
-  api_contract: null
-  stream_protocol: null
+  api_contract: sources/provenance.yaml#k31_serving_requirements
+  stream_protocol: kimi-stream-k31
+  # ENG-1 requires the Anthropic-style thinking object. The opensource dialect
+  # compiles canonical intent to reasoning_effort without thinking.keep and
+  # uses a different convention for absolute prompt token counts.
+  thinking_dialect: anthropic
   unknowns:
-  - Obtain the target K3.1 Pro checkpoint/config/tokenizer/encoder revision and hashes.
-  - Verify target API/tool/reasoning/schema rules and stream dialect before enabling
-    endpoint execution.
-  - No K3/K3-Flash token ids, effort support or platform policy is inherited.
+  - Checkpoint encoder/tokenizer parity is not certified by this API contract
+    profile; the pinned token ids used by selected stream cases come from the
+    official internal_content section, not from a local checkpoint.
+  - Accuracy (KVV suites, deepSWE, Kimi code bench) and stress/SLA acceptance are
+    handed to their own environments; this profile covers engineering acceptance.
 notes:
-- Bring-up scaffold only. Missing claims are unknown, not unsupported or implemented.
-- Populate evidence-backed expectations after checking authoritative sources; do not
-  remove required claims to hide implementation defects.
+- K3.1 Pro is the only reviewed model release in this checkout.
+- Thinking defaults to enabled. thinking.effort defaults to max and accepts low,
+  high and max. It takes precedence over reasoning_effort. Disabled mode ignores
+  effort and keep. Wire success alone cannot establish the effective values.
+- temperature is fixed at 1.0 while thinking is enabled; a different value is an
+  HTTP 400 contract response, not a sampling preference.
+- max_tokens defaults to 131072 and vendor prompts must not inject a system message.
+- Dynamic-tool validation probes and remote multimodal payloads are opt-in.
+- This profile describes capability applicability, not verified endpoint support
+  or model quality.

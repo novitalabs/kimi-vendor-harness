@@ -9,10 +9,10 @@ and must not be inferred from `required`.
 
 ## Cases
 
-- `tool_call.choice.none`: tools may be declared but no tool call is emitted.
-- `tool_call.choice.required`: a declared tool is required and the response must
+- `工程验收56-02`: tools may be declared but no tool call is emitted.
+- `共享-constrain-01`: a declared tool is required and the response must
   finish with `tool_calls`.
-- `tool_call.choice.auto`: prompt-dependent; use as a behavioral diagnostic, not
+- `工程验收56-01`: prompt-dependent; use as a behavioral diagnostic, not
   as a deterministic smoke assertion.
 
 ## Likely implementation components

@@ -6,6 +6,7 @@ import tomllib
 
 import pytest
 
+from novita_self_test import __version__
 from novita_self_test.cli import main
 from novita_self_test.capability_runtime import CapabilityClient
 
@@ -20,14 +21,16 @@ def no_endpoint_calls(monkeypatch):
 
 
 def test_summary_and_json_share_model_applicability(capsys):
-    options = ["--model", "kimi-k3-flash", "--select", "reasoning.precedence"]
+    options = ["--model", "kimi-k31-pro", "--select", "工程验收58-01"]
     assert main(["plan", *options, "--format", "summary"]) == 0
     summary = capsys.readouterr().out
-    assert "reasoning.precedence | 0 requests | blocked: effort:low" in summary
     assert main(["plan", *options]) == 0
     plan = json.loads(capsys.readouterr().out)
-    assert plan["cases"][0]["missing_requirements"] == ["effort:low:unsupported"]
-    assert plan["request_budget"] == 0
+    assert plan["producer"]["version"] == __version__
+    case = plan["cases"][0]
+    assert case["missing_requirements"] == []
+    assert f"工程验收58-01 | {case['planned_requests']} requests | applicable" in summary
+    assert plan["request_budget"] == case["planned_requests"]
 
 
 def test_plan_defaults_to_smoke_all_is_explicit_and_profile_is_validated(capsys):
@@ -37,7 +40,7 @@ def test_plan_defaults_to_smoke_all_is_explicit_and_profile_is_validated(capsys)
     assert smoke["request_budget"] == 13
     assert main(["plan", "--select", "all"]) == 0
     cases = json.loads(capsys.readouterr().out)["cases"]
-    assert len(cases) == 68
+    assert len(cases) == 145
     assert any("smoke" not in case["tags"] for case in cases)
     assert all(case["scope"] == "endpoint" for case in cases)
     assert main(["plan", "--model", "missing-profile"]) == 2
@@ -61,16 +64,19 @@ def test_catalog_refinement_suggestions_and_lint(capsys):
     assert main(["plan", "--select", "role:gate", "--filter", "component:tool_parser", "--format", "catalog"]) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["kind"] == "case_catalog"
-    assert len(result["cases"]) == 7 and result["request_budget"] == 14
+    assert len(result["cases"]) == 19 and result["request_budget"] == 26
     assert all(case["file"] and case["line"] > 0 and "steps" not in case for case in result["cases"])
     assert main(["plan", "--select", "tool_call/choice", "--exclude", "tag:negative", "--format", "catalog"]) == 0
     assert not any("negative" in row["tags"] for row in json.loads(capsys.readouterr().out)["cases"])
     assert main(["plan", "--select", "component:tool_parsr"]) == 2
     problem = json.loads(capsys.readouterr().out)["error"]
     assert "component:tool_parser" in problem["expected"]["suggestions"]
-    assert main(["lint", "--file", "capabilities/tool_call/choice/cases.jsonl", "--id", "tool_call.choice.required"]) == 0
+    assert main(["lint", "--file", "eval/constrain/cases.jsonl", "--id", "共享-constrain-01"]) == 0
     lint = json.loads(capsys.readouterr().out)
-    assert lint["kind"] == "case_lint" and lint["cases"][0]["line"] == 2
+    located = next(number for number, line in
+                    enumerate((ROOT / "eval/constrain/cases.jsonl").read_text().splitlines(), 1)
+                    if '"共享-constrain-01"' in line)
+    assert lint["kind"] == "case_lint" and lint["cases"][0]["line"] == located
     assert lint["endpoint_requests"] == 0
 
 
@@ -78,22 +84,24 @@ def test_stream_priority_tags_refine_existing_selectors(capsys):
     assert main(["plan", "--select", "streaming", "--select", "tag:stream-p2", "--filter", "tag:stream",
                  "--exclude", "tag:stream-p1", "--format", "catalog"]) == 0
     catalog = json.loads(capsys.readouterr().out)
-    assert catalog["endpoint_requests"] == 0 and catalog["request_budget"] == 7
+    assert catalog["endpoint_requests"] == 0 and catalog["request_budget"] == 9
     assert {case["id"] for case in catalog["cases"]} == {
-        "streaming.tool_call_deltas", "streaming.public_turn", "streaming.internal_content", "usage.stream_summary_default",
+        "工程验收25-01",
+        "共享-assemble-05", "共享-assemble-04", "共享-render-02",
+        "共享-usage-03", "共享-assemble-02",
     }
     assert main(["plan", "--select", "tag:stream-p1", "--format", "catalog"]) == 0
     catalog = json.loads(capsys.readouterr().out)
-    assert catalog["endpoint_requests"] == 0 and catalog["request_budget"] == 6
-    assert len(catalog["cases"]) == 5 and all(case["role"] == "diagnostic" for case in catalog["cases"])
+    assert catalog["endpoint_requests"] == 0 and catalog["request_budget"] == 8
+    assert len(catalog["cases"]) == 7 and all(case["role"] == "gate" for case in catalog["cases"])
     assert main(["plan", "--select", "tag:stream-p1", "--filter", "tag:opt_in", "--format", "catalog"]) == 0
     catalog = json.loads(capsys.readouterr().out)
     assert catalog["endpoint_requests"] == 0 and catalog["request_budget"] == 1
-    assert [case["id"] for case in catalog["cases"]] == ["streaming.channel_exclusivity"]
+    assert [case["id"] for case in catalog["cases"]] == ["共享-assemble-01"]
 
 
 def access_file(tmp_path, **overrides):
-    data = {"model_family": "kimi-k3", "base_url": "http://127.0.0.1:1/v1",
+    data = {"model_family": "kimi-k31-pro", "base_url": "http://127.0.0.1:1/v1",
             "served_model": "some-custom-deployment", "api_key_env": "CLI_TEST_KEY",
             "headers": {}, "think_mode": "opensource"}
     data.update(overrides)
@@ -112,12 +120,11 @@ def test_offline_pattern_sample_is_not_selectable(tmp_path, capsys):
         assert result["error"]["code"] == "selector_not_found" and result["endpoint_requests"] == 0
 
 
-@pytest.mark.parametrize("model", ["kimi-k3", "kimi-k3-flash"])
-def test_tool_schema_path_still_binds_all_eight_requests(model, tmp_path, capsys, monkeypatch):
+def test_tool_schema_path_still_binds_all_eight_requests(tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("CLI_TEST_KEY", "synthetic-cli-key")
     path = tmp_path / "plan.json"
-    access = ["--service-access", str(access_file(tmp_path, model_family=model))]
-    assert main(["plan", "--model", model, "--select", "tool_call/schema", *access,
+    access = ["--service-access", str(access_file(tmp_path))]
+    assert main(["plan", "--model", "kimi-k31-pro", "--select", "tool_call/schema", *access,
                  "--max-requests", "8", "--out", str(path)]) == 0
     plan = json.loads(capsys.readouterr().out)
     assert plan["executable"] and plan["opt_in_cases"] == []
@@ -143,13 +150,27 @@ def test_doctor_validates_access_file_and_key_without_probe(tmp_path, monkeypatc
     assert "synthetic-cli-key" not in json.dumps(output)
 
 
-def test_doctor_blocks_access_model_mismatch_and_unsupported_selection(tmp_path, monkeypatch, capsys):
-    path = access_file(tmp_path, model_family="kimi-k3-flash")
+def test_doctor_blocks_access_model_mismatch(tmp_path, monkeypatch, capsys):
+    path = access_file(tmp_path, model_family="kimi-k3")
     monkeypatch.setenv("CLI_TEST_KEY", "test")
     assert main(["doctor", "--service-access", str(path)]) == 2
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "model_mismatch"
-    assert main(["doctor", "--model", "kimi-k3-flash", "--select", "reasoning.precedence"]) == 2
-    assert "selected_cases_unsupported" in {p["code"] for p in json.loads(capsys.readouterr().out)["problems"]}
+
+
+def test_doctor_reports_selected_cases_with_unmet_requirements(tmp_path, monkeypatch, capsys):
+    from novita_self_test import cli
+    create_plan = cli.create_plan
+
+    def downgraded(**kwargs):
+        plan = create_plan(**kwargs)
+        plan["cases"] = [{**case, "missing_requirements": ["feature:reasoning:unknown"]} for case in plan["cases"]]
+        return plan
+
+    monkeypatch.setattr(cli, "create_plan", downgraded)
+    assert main(["doctor", "--select", "工程验收58-01"]) == 2
+    output = json.loads(capsys.readouterr().out)
+    assert output["status"] == "blocked"
+    assert "selected_cases_unsupported" in {problem["code"] for problem in output["problems"]}
 
 
 @pytest.mark.parametrize("field,value", [("think_mode", "unsupported"), ("api_key_env", None), ("headers", None)])
@@ -195,6 +216,19 @@ def test_old_commands_and_options_are_rejected_without_traffic(args, capsys):
     assert json.loads(output.out)["error"]["code"] == "arguments_invalid"
 
 
+def test_cli_version_matches_package_and_lock_without_loading_the_catalog(capsys, monkeypatch):
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    lock = tomllib.loads((ROOT / "uv.lock").read_text())
+    local = [p for p in lock["package"] if p["name"] == project["name"] and p.get("source") == {"editable": "."}]
+    assert [p["version"] for p in local] == [project["version"]] == [__version__]
+    monkeypatch.setattr("novita_self_test.cli.contract_catalog", lambda: pytest.fail("version loaded contracts"))
+    with pytest.raises(SystemExit) as exit_info:
+        main(["--version"])
+    assert exit_info.value.code == 0
+    captured = capsys.readouterr()
+    assert captured.out == f"kimi-harness {__version__}\n" and not captured.err
+
+
 def test_single_console_entrypoint_and_no_legacy_parser_scripts():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())
     assert project["project"]["scripts"] == {"kimi-harness": "novita_self_test.cli:main"}
@@ -212,3 +246,24 @@ def test_parser_validate_does_not_load_endpoint_catalog(monkeypatch, capsys):
     assert output["vector_count"] == 7
     assert output["trial_count"] == 21
     assert output["kind"] == "parser_validation"
+
+
+def test_output_budget_applies_to_direct_doctor_and_saved_commands(tmp_path, monkeypatch, capsys):
+    from novita_self_test.capability_runtime import CapabilityClient
+    monkeypatch.setattr(CapabilityClient, "call", lambda *a, **kw: pytest.fail("HTTP before budget gate"))
+    monkeypatch.setenv("CLI_TEST_KEY", "synthetic-local")
+    common = ["--service-access", str(access_file(tmp_path, think_mode="kimi")), "--max-requests", "2"]
+    path = tmp_path / "plan.json"
+    direct = ["--select", "item:工程验收2"]
+    saved = ["--plan", str(path)]
+    assert main(["plan", *direct, *common, "--max-output-tokens", "131074", "--out", str(path)]) == 0
+    capsys.readouterr()
+    assert main(["doctor", *saved, *common, "--max-output-tokens", "131073"]) == 0
+    assert json.loads(capsys.readouterr().out)["output_budget"]["default_tokens"] == 131072
+    for command in (["doctor"], ["run", "--execute"]):
+        for form, ceiling, issue in ((direct, 1, "output_budget_exceeded"),
+                                     (saved, 131072, "output_budget_exceeded"),
+                                     (saved, 131075, "plan_override_invalid")):
+            assert main([*command, *form, *common, "--max-output-tokens", str(ceiling)]) == 2
+            error = json.loads(capsys.readouterr().out)
+            assert error["error"]["code"] == issue and error["endpoint_requests"] == 0

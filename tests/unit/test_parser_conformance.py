@@ -9,7 +9,7 @@ import shlex
 from novita_self_test.parser_vectors import load_vectors
 
 ROOT = Path(__file__).resolve().parents[2]
-VECTORS = ROOT / "capabilities/prompt_rendering/k3-parser-conformance.jsonl"
+VECTORS = ROOT / "eval/parser/k3-conformance.jsonl"
 
 
 def test_parser_vectors_validate_and_preserve_provenance() -> None:

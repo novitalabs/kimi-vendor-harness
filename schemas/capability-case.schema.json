@@ -8,19 +8,26 @@
       "type": "object",
       "required": ["id", "title", "capability", "tags", "source", "knowledge", "likely_components", "determinism", "role", "stage", "modes", "max_output_tokens", "steps"],
       "properties": {
-        "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]+$"},
+        "id": {"type": "string", "pattern": "^(工程验收[0-9]+-[0-9]+|共享-[a-z]+-[0-9]+|[a-z][a-z0-9_-]*([.][a-z0-9_-]+)+)$",
+               "description": "工程验收<row>-<n> when the case answers exactly one official row; 共享-<stage>-<n> when it witnesses several."},
         "title": {"type": "string", "minLength": 1},
         "capability": {"type": "string", "pattern": "^[a-z_]+(?:/[a-z_]+)*$"},
         "tags": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
-        "source": {"type": "object", "additionalProperties": false, "required": ["id", "path", "adaptation"], "properties": {"id": {"type": "string"}, "path": {"type": "string"}, "test": {"type": "string"}, "adaptation": {"type": "string", "minLength": 1}}},
+        "source": {"type": "object", "additionalProperties": false, "required": ["id", "path", "adaptation"], "properties": {"id": {"type": "string"}, "path": {"type": "string"}, "test": {"type": "string"},
+          "attachment": {"type": "object", "additionalProperties": false,
+            "required": ["fidelity", "body_sha256"],
+            "properties": {"fidelity": {"enum": ["source", "redacted"]},
+                           "body_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}},
+          "adaptation": {"type": "string", "minLength": 1}}},
         "knowledge": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string"}},
         "likely_components": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
         "scope": {"const": "endpoint"},
         "determinism": {"enum": ["contract", "behavioral", "observation", "oracle"]},
         "role": {"enum": ["gate", "diagnostic", "observation", "platform"]},
-        "stage": {"enum": ["protocol", "tooling", "conversation", "robustness", "regression"]},
+        "stage": {"enum": ["validate", "normalize", "render", "constrain", "sample", "tool", "structured", "assemble", "usage", "component"],
+                  "description": "The pipeline stage this case exercises; must equal its directory name."},
         "modes": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["stream", "nonstream"]}},
-        "max_output_tokens": {"type": "integer", "minimum": 1, "maximum": 32768},
+        "max_output_tokens": {"type": "integer", "minimum": 1, "maximum": 131072},
         "requires": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
         "steps": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/step"}}
       }
@@ -44,37 +51,77 @@
         },
         "mode": {"enum": ["stream", "nonstream"]},
         "thinking": {"type": "boolean"}, "effort": {"type": "string"},
-        "expect": {
-          "type": "object", "additionalProperties": false, "required": ["status"],
+        "thinking_keep": {"enum": ["all", "interleaved", "omit"]},
+        "omit_stream_parameter": {"const": true},
+        "omit_token_parameter": {"const": true},
+        "token_parameter": {"enum": ["max_tokens", "max_completion_tokens"]},
+        "transport": {
+          "type": "object", "additionalProperties": false, "minProperties": 1,
+          "properties": {"http2": {"const": true}, "gzip": {"const": true}}
+        },
+        "expect": {"$ref": "#/$defs/expect"}
+      }
+    },
+    "expect": {
+      "type": "object", "additionalProperties": false,
+      "oneOf": [
+        {"required": ["status"], "not": {"required": ["any_of"]}},
+        {"required": ["any_of"], "not": {"required": ["status"]}}
+      ],
+      "properties": {
+        "status": {"type": "integer", "minimum": 100, "maximum": 599},
+        "error_object": {"type": "boolean"}, "public_turn": {"type": "boolean"},
+        "error_parameter": {"type": "string", "minLength": 1},
+        "tools": {"enum": ["required", "none", "allowed"]}, "first_call_only": {"type": "boolean"},
+        "tool_names": {"type": "array", "items": {"type": "string"}},
+        "arguments_schema": {"type": "object"}, "content_json": {"enum": ["object", "any"]},
+        "content_schema": {"type": "object"}, "no_empty_key": {"type": "boolean"},
+        "reasoning": {"type": "boolean"}, "usage": {"type": "boolean"}, "usage_details": {"type": "boolean"},
+        "max_completion_tokens": {"type": "integer", "minimum": 0}, "allow_truncation": {"type": "boolean"},
+        "prompt_tokens": {"type": "integer", "minimum": 0},
+        "prompt_tokens_max_extra": {"type": "integer", "minimum": 0},
+        "same_prompt_as": {"type": "integer", "minimum": 0}, "minimum_prompt_delta": {"type": "integer"},
+        "no_marker_leak": {"type": "boolean"}, "stream_shape": {"type": "boolean"},
+        "stream_checks": {
+          "type": "object", "additionalProperties": false, "minProperties": 1,
           "properties": {
-            "status": {"type": "integer", "minimum": 100, "maximum": 599},
-            "error_object": {"type": "boolean"}, "public_turn": {"type": "boolean"},
-            "tools": {"enum": ["required", "none", "allowed"]}, "first_call_only": {"type": "boolean"},
-            "tool_names": {"type": "array", "items": {"type": "string"}},
-            "arguments_schema": {"type": "object"}, "content_json": {"enum": ["object", "any"]},
-            "content_schema": {"type": "object"}, "no_empty_key": {"type": "boolean"},
-            "reasoning": {"type": "boolean"}, "usage": {"type": "boolean"}, "usage_details": {"type": "boolean"},
-            "max_completion_tokens": {"type": "integer", "minimum": 0}, "allow_truncation": {"type": "boolean"},
-            "prompt_tokens": {"type": "integer", "minimum": 0},
-            "same_prompt_as": {"type": "integer", "minimum": 0}, "minimum_prompt_delta": {"type": "integer"},
-            "no_marker_leak": {"type": "boolean"}, "stream_shape": {"type": "boolean"},
-            "stream_checks": {
-              "type": "object", "additionalProperties": false, "minProperties": 1,
-              "properties": {
-                "first_frame": {"const": true}, "channel_exclusivity": {"const": true},
-                "no_content_after_tools": {"const": true},
-                "logprobs": {"const": true}, "usage": {"const": true}, "no_usage_summary": {"const": true},
-                "tool_history": {"const": true}, "tool_argument_streaming": {"type": "integer", "minimum": 1},
-                "internal_content": {"type": "array", "minItems": 1, "uniqueItems": true,
-                  "items": {"enum": ["content", "reasoning_content", "tool_calls"]}}
-              }
-            },
-            "finish_reason": {"type": "string"}, "max_calls": {"type": "integer", "minimum": 0},
-            "id_min_suffix": {"type": "integer", "minimum": 0}, "forbidden_arguments": {"type": "string"},
-            "content_contains": {"type": "array", "items": {"type": "string"}}
+            "first_frame": {"const": true}, "channel_exclusivity": {"const": true},
+            "no_content_after_tools": {"const": true},
+            "logprobs": {"const": true}, "usage": {"const": true}, "no_usage_summary": {"const": true},
+            "tool_history": {"const": true}, "tool_argument_streaming": {"type": "integer", "minimum": 1},
+            "reasoning_delta": {"const": true}, "thinking_boundary": {"const": true}, "stop_sequence": {"const": true},
+            "no_error_frame": {"const": true}, "id_format": {"const": true},
+            "internal_content": {"type": "array", "minItems": 1, "uniqueItems": true,
+              "items": {"enum": ["content", "reasoning_content", "tool_calls"]}}
           }
+        },
+        "http_version": {"enum": ["HTTP/1.1", "HTTP/2"]},
+        "finish_reason": {"type": "string"}, "max_calls": {"type": "integer", "minimum": 0},
+        "id_min_suffix": {"type": "integer", "minimum": 0}, "forbidden_arguments": {"type": "string"},
+        "content_contains": {"type": "array", "items": {"type": "string"}},
+        "content_numbers": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[0-9]+$"}},
+        "response_headers": {
+          "type": "object", "minProperties": 1,
+          "propertyNames": {"pattern": "^[a-z0-9-]+$"},
+          "additionalProperties": {
+            "type": "object", "additionalProperties": false, "minProperties": 1,
+            "properties": {
+              "present": {"const": true},
+              "integer": {"const": true},
+              "matches_usage": {"enum": ["prompt_tokens", "cached_tokens"]}
+            }
+          }
+        },
+        "any_of": {
+          "type": "array", "minItems": 2,
+          "items": {"$ref": "#/$defs/expect_alternative"}
+        },
+        "multi_candidate": {
+          "type": "object", "additionalProperties": false, "required": ["n"],
+          "properties": {"n": {"type": "integer", "minimum": 2, "maximum": 8}}
         }
       }
-    }
+    },
+    "expect_alternative": {"$ref": "#/$defs/expect", "not": {"required": ["any_of"]}}
   }
 }

@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "requirement-catalog.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "kind", "status", "endpoint_requests", "model", "documents", "coverage_counts", "items", "warning"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "kind": {"const": "requirement_items"},
+    "status": {"const": "ready"},
+    "endpoint_requests": {"const": 0},
+    "model": {"type": "string"},
+    "documents": {"type": "array", "items": {"type": "object"}},
+    "coverage_counts": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "revision", "group", "mandatory", "entry", "coverage", "stage", "source",
+                     "requirement", "official_result", "method", "gap_reason", "witnesses", "selected_witnesses"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "revision": {"type": "string", "minLength": 1},
+          "group": {"enum": ["feature", "precision", "operations"]},
+          "mandatory": {"type": "boolean"},
+          "entry": {"enum": ["wire", "external"]},
+          "coverage": {"enum": ["wired", "partial", "gap"]},
+          "stage": {"type": ["string", "null"]},
+          "source": {"type": "string", "minLength": 1},
+          "requirement": {"type": "string", "minLength": 1},
+          "official_result": {"type": ["string", "null"]},
+          "method": {"type": ["string", "null"]},
+          "gap_reason": {"type": ["string", "null"]},
+          "witnesses": {"type": "array", "items": {"type": "string"}},
+          "conflicts": {"$ref": "requirement-items.schema.json#/$defs/item/properties/conflicts"},
+          "aggregate_of": {"type": "array", "items": {"type": "string"}},
+          "selected_witnesses": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "warning": {"type": "string"}
+  }
+}

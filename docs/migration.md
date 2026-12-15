@@ -1,7 +1,56 @@
-# Capability-harness migration
+# Migration to kimi-vendor-harness v1
 
-This repository intentionally moved from a K3 vendor-acceptance harness to a
-Kimi agentic capability/regression harness.
+The v1 framework uses [model contracts](model-contracts.md) to select
+requirements, tests and protocols. Existing installations keep the Python
+distribution `kimi-agentic-harness` and the `kimi-harness` command. Verify the
+installed version with `kimi-harness --version`. Regenerate frozen plans
+and consult the [file format reference](agent-use.md#machine-output) before
+using historical reports.
+
+## Saved plans and reports
+
+The current release establishes v1 as the baseline for every versioned
+harness file. Keep the original bytes of historical plans and receipts.
+Editing a version number invalidates their integrity checks.
+
+- New v1 plans freeze eligible model-input field names and optionally require
+  an explicit cap for every request. Recreate plans after this update.
+  For the known v1 producers at `1c7e27b`, `ab4d0a9` and `eac66f2`,
+  old item gates excluded rows without registered witnesses. The reader
+  uses the frozen producer fingerprint to reproduce those totals and
+  checks the current review obligations separately. Supplied historical
+  verifications remain reference material. A newly generated engine import
+  identifies its comparison contract. Never copy observed values between runs.
+- The reader recognizes archived plan formats 5 and 6 for inspection.
+  Regenerate the plan with the current checkout before execution or replay.
+- Archived endpoint report formats 4 and 5 remain readable. Compare only
+  reports of the same format with compatible contracts and scenarios.
+  A cross-format comparison cannot establish a fix or regression.
+- Contract `2026-12-15.1` adds reviewed vendor populations, scoped shared
+  assertions, P0/P1 aggregation and explicit attachment fidelity. Retain the
+  previous result as recorded. Recreate the wire plan before any retest.
+  A redacted static request can be verified offline when both the exact
+  original fixture digest and the redacted body agree with the frozen plan.
+- The v1 contract revision `2026-12-14.2` identifies Kimi K3.1 test
+  groups, usage accounting, the official suite source and the revised
+  coverage of engineering row 2. Existing v1 runs with intact receipts
+  can be inspected with [report](gateway-evidence.md). New runs carry
+  an explicit selection and cost breakdown. Refreeze before execution.
+- New reports include compiled request and assertion fingerprints,
+  scenario definitions and evaluator identity. A CLI or reporting-only
+  change can leave those inputs identical even when the producer changes.
+  The frozen-plan execution check still requires an exact producer match.
+  Missing semantic identities, a different contract, or a change in the
+  evaluator prevents an equivalence claim. Two original reports continue
+  to use their original full fingerprints.
+- Changing the profile format affects the contract digest even when every
+  acceptance requirement and every compiled request stays the same. Use the
+  new contract digest for new runs and associated suite reports.
+
+## Previous catalog
+
+The following notes explain which parts of the earlier K3 harness were
+retained when building the K3.1-Pro catalog.
 
 ## Retained
 
@@ -10,7 +59,7 @@ Kimi agentic capability/regression harness.
 - K3/K3-Flash feature cases adapted from KVV: tool choice, dynamic tools,
   response formats, thinking fields, selected schema cases and prompt/stream
   contracts.
-- Kimi XTML parser vectors under `capabilities/prompt_rendering/`.
+- Kimi XTML parser vectors under `eval/parser/`.
 - K31 tool-call guide knowledge, decomposed by capability.
 
 ## Adapted

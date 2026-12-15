@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "engine-probe.schema.json",
+  "type":"object", "additionalProperties":false,
+  "required":["id","producer","stage"],
+  "properties":{
+    "id":{"type":"string","pattern":"^[a-zA-Z0-9._-]{1,128}$"},
+    "producer":{"$ref":"#/$defs/producer"},
+    "stage":{"enum":["deserialize","prepare","tools","model","render","tokens","markers","sampling","prepared"]},
+    "status":{"type":"integer","minimum":400,"maximum":599},
+    "error_field":{"enum":["thinking.effort","thinking.type","thinking.keep",null]},
+    "param":{"type":["string","null"],"pattern":"^[a-zA-Z0-9_.\\[\\]]{1,80}$"},
+    "channel":{"enum":["think","response"]},
+    "controls":{"type":"object","additionalProperties":false,"required":["enabled","effort"],
+      "properties":{"enabled":{"type":"boolean"},"effort":{"$ref":"#/$defs/effort"},"keep":{"enum":["all","interleaved",null]}}},
+    "observed":{"$ref":"#/$defs/fields","required":["rendered_channel","rendered_effort","normalized_keep","temperature","top_p","presence_penalty","frequency_penalty","n"]},
+    "history_nonempty":{"type":"integer","minimum":0},
+    "max_tokens":{"type":"integer","minimum":0},
+    "normalized_effort":{"$ref":"#/$defs/effort"},
+    "fallback_effort":{"$ref":"#/$defs/effort"}
+  },
+  "if":{"properties":{"stage":{"const":"prepared"}}},
+  "then":{"required":["channel","controls","observed","history_nonempty","max_tokens","normalized_effort","fallback_effort"],
+          "not":{"anyOf":[{"required":["status"]},{"required":["param"]}]}},
+  "else":{"maxProperties":6,"not":{"anyOf":[{"required":["observed"]},{"required":["channel"]},{"required":["controls"]}]}},
+  "$defs":{
+    "hash":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+    "revision":{"type":"string","pattern":"^[a-f0-9]{40}$"},
+    "effort":{"enum":["none","low","medium","high","max",null]},
+    "producer":{"type":"object","additionalProperties":false,
+      "required":["revision","rust_tree","cargo_lock_sha256","probe_source_sha256","binary_sha256","adapter_sha256","tokenizer","sampling_hints","variant"],
+      "properties":{
+        "revision":{"$ref":"#/$defs/revision"},"rust_tree":{"$ref":"#/$defs/revision"},
+        "cargo_lock_sha256":{"$ref":"#/$defs/hash"},"probe_source_sha256":{"$ref":"#/$defs/hash"},
+        "binary_sha256":{"$ref":"#/$defs/hash"},"adapter_sha256":{"$ref":"#/$defs/hash"},
+        "tokenizer":{"const":"test-bytes"},"sampling_hints":{"const":"empty"},"variant":{"const":"kimi_k31"}
+      }},
+    "fields":{"type":"object","additionalProperties":false,"minProperties":1,
+      "properties":{
+        "rendered_channel":{"enum":["think","response"]},"rendered_effort":{"$ref":"#/$defs/effort"},
+        "normalized_keep":{"$ref":"thinking-observations.schema.json#/$defs/observation/properties/normalized_keep"},
+        "temperature":{"type":"number"},"top_p":{"type":"number"},
+        "presence_penalty":{"type":"number"},"frequency_penalty":{"type":"number"},
+        "n":{"type":"integer","minimum":1}
+      }}
+  }
+}

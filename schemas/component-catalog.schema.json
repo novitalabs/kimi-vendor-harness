@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "component-catalog.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "kind",
+    "status",
+    "endpoint_requests",
+    "boundaries",
+    "warning"
+  ],
+  "properties": {
+    "model": {"type": "string"},
+    "schema_version": {
+      "const": 1
+    },
+    "kind": {
+      "const": "component_catalog"
+    },
+    "status": {
+      "const": "ready"
+    },
+    "endpoint_requests": {
+      "const": 0
+    },
+    "boundaries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "boundary",
+          "stage",
+          "title",
+          "explain",
+          "bundled_vectors",
+          "vectors_present",
+          "command"
+        ],
+        "properties": {
+          "boundary": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "explain": {
+            "type": "string"
+          },
+          "bundled_vectors": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "vectors_present": {
+            "type": "boolean"
+          },
+          "command": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "warning": {
+      "type": "string"
+    }
+  }
+}

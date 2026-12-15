@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "component-report.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "kind", "status", "boundary", "stage", "vectors", "vectors_sha256",
+               "vector_count", "results", "problems", "stderr", "endpoint_requests", "warning"],
+  "properties": {
+    "model": {"type": "string"},
+    "contract": {"$ref": "contract.schema.json"},
+    "schema_version": {"const": 1},
+    "kind": {"enum": ["component_validation", "component_report"]},
+    "status": {"enum": ["passed", "failed", "blocked", "execution_invalid"]},
+    "boundary": {"type": "string"},
+    "stage": {"type": "string"},
+    "vectors": {"type": ["string", "null"]},
+    "vectors_sha256": {"type": ["string", "null"]},
+    "vector_count": {"type": "integer", "minimum": 0},
+    "results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "status", "problems"],
+        "properties": {
+          "id": {"type": "string"},
+          "status": {"enum": ["passed", "failed", "validated"]},
+          "problems": {"type": "array", "items": {"$ref": "problem.schema.json"}}
+        }
+      }
+    },
+    "problems": {"type": "array", "items": {"$ref": "problem.schema.json"}},
+    "stderr": {"type": "string"},
+    "endpoint_requests": {"const": 0},
+    "warning": {"type": "string"}
+  }
+}

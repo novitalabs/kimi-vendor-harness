@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "contract-catalog.schema.json",
+  "type": "object", "additionalProperties": false,
+  "required": ["kind", "schema_version", "status", "endpoint_requests", "default_model", "contracts", "warning"],
+  "properties": {
+    "kind": {"const": "contract_catalog"},
+    "schema_version": {"const": 1},
+    "status": {"const": "ready"},
+    "endpoint_requests": {"const": 0},
+    "default_model": {"type": "string"},
+    "warning": {"type": "string"},
+    "contracts": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["contract", "status", "case_files", "components", "suites", "thinking_items"],
+        "properties": {
+          "contract": {"$ref": "contract.schema.json"},
+          "status": {"enum": ["ready", "provisional"]},
+          "case_files": {"$ref": "#/$defs/list"},
+          "components": {"$ref": "#/$defs/list"},
+          "suites": {"$ref": "#/$defs/list"},
+          "test_groups": {"type":"object","additionalProperties":{"$ref":"#/$defs/list"}},
+          "thinking_items": {"$ref": "#/$defs/list"}
+        }
+      }
+    }
+  },
+  "$defs": {"list": {"type": "array", "items": {"type": "string"}, "uniqueItems": true}}
+}

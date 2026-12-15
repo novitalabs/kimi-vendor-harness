@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "thinking-observations.schema.json",
+  "type": "object", "additionalProperties": false,
+  "required": ["schema_version", "kind", "plan_sha256", "runtime_id", "source", "trace_header", "observations"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "kind": {"const": "thinking_observations"},
+    "plan_sha256": {"$ref": "#/$defs/hash"},
+    "runtime_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_./:@+-]{0,255}$"},
+    "source": {"enum": ["model_input", "loopback"]},
+    "trace_header": {"enum": ["x-trace-id", "x-request-id", "x-msh-trace-id", "x-moongate-request-id"]},
+    "observations": {"type": "array", "items": {"$ref": "#/$defs/observation"}}
+  },
+  "$defs": {
+    "hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "observation": {
+      "type": "object", "additionalProperties": false,
+      "required": ["trace_id", "request_sha256"],
+      "properties": {
+        "trace_id": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,255}$"},
+        "request_sha256": {"$ref": "#/$defs/hash"},
+        "rendered_channel": {"type": "string", "maxLength": 32},
+        "rendered_effort": {"type": ["string", "null"], "maxLength": 32},
+        "normalized_keep": {
+          "oneOf": [
+            {"const": {"present": false}},
+            {"type": "object", "additionalProperties": false, "required": ["present", "value"],
+             "properties": {"present": {"const": true}, "value": {"type": ["string", "null"], "maxLength": 32}}}
+          ]
+        },
+        "temperature": {"type": "number"}, "top_p": {"type": "number"},
+        "presence_penalty": {"type": "number"}, "frequency_penalty": {"type": "number"},
+        "n": {"type": "integer"}
+      }
+    }
+  }
+}

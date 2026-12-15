@@ -3,8 +3,9 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "contract": {"$ref": "contract.schema.json"},
     "schema_version": {
-      "const": 2
+      "const": 1
     },
     "kind": {
       "enum": [
