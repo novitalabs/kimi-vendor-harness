@@ -18,9 +18,11 @@ wire checks for token metadata, usage positions, and tool IDs with history.
 Use `tag:stream-p1` for opening-frame keys, channel exclusivity, requested
 token alternatives, incremental arguments, or content after tool calls; use
 `tag:stream-p2` for unrequested usage summaries. These tags cover only the
-focused cases, not all checks of that priority. P1 and P2 diagnostics are
-separate from the required case summary. No priority flag or extra runner is
-needed.
+focused cases. Use `group:streaming-p0` and `group:streaming-p1` to select
+all required witnesses. Engineering row 8 covers both priorities and retains
+the P1.13 gap. Dedicated P1 cases participate in the required gate. P2 checks
+on a shared case retain their own verdict and cannot fail the required rows
+on their own.
 
 `共享-assemble-01` checks each non-terminal delta for at most one
 of `content`, `reasoning_content`, and `tool_calls`. A key counts even when its
@@ -47,10 +49,10 @@ and summary separately, before either can hide a missing or malformed field.
 mid-stream, and every chunk id must match `chatcmpl-` plus 24 lowercase hex
 characters. `工程验收25-01` (P0.12) requires at least one non-null
 `reasoning_content` string. An empty string counts at this priority.
-`工程验收38-01` (P1.7 diagnostic) requires nonempty reasoning followed by the empty
+`工程验收38-01` (P1.7) requires nonempty reasoning followed by the empty
 `reasoning_content` delta that paces clients, rejects reasoning after it, and
 rejects content or tool calls that start before it. `工程验收32-01`
-(P1 diagnostic) requests a `stop` marker and fails if that marker is delivered in
+(P1.1) requests a `stop` marker and fails if that marker is delivered in
 `content`; it does not assert the pre-stop prefix length.
 
 `共享-render-02` checks that token IDs and selected logprobs are

@@ -307,7 +307,9 @@ def test_tool_arguments_at_sse_eof(endpoint, tmp_path, capsys, shape, finish_rea
         report = json.loads(capsys.readouterr().out)
         assert len(requests) == report["actual_requests"] == report["planned_requests"] == 1
         assert report["status"] == {0: "passed", 1: "failed", 2: "incomplete"}[exit_status]
-        assert report["gate_summary"]["status"] == "not_selected"
+        assert report["gate_summary"]["status"] == report["status"]
+        assert report["gate_summary"]["required_cases"] == 1
+        assert report["gate_summary"]["failures"] == (["工程验收49-01"] if exit_status == 1 else [])
         row, = report["results"]
         assert row["status"] == {0: "passed", 1: "failed", 2: "inconclusive"}[exit_status]
         assert row["failure_class"] is None
@@ -378,7 +380,7 @@ def test_tool_history_gate_requires_cluster_evidence(endpoint, tmp_path, capsys,
     ("mixed_keys", 1, "failed", "stream_channel_keys_overlap"),
     ("pending_zero", 1, "passed", None),
 ])
-def test_stream_diagnostic_exit_does_not_change_p0_gate(endpoint, tmp_path, capsys, fault, exit_status, row_status, code):
+def test_p0_and_p1_both_control_required_stream_gate(endpoint, tmp_path, capsys, fault, exit_status, row_status, code):
     def responder(handler, req, _n):
         first, header, arguments, finish, _ = frames()
         chunks = [first]
@@ -420,15 +422,15 @@ def test_stream_diagnostic_exit_does_not_change_p0_gate(endpoint, tmp_path, caps
     with endpoint(responder) as (access, requests):
         path, saved = tmp_path / "stream-access.json", tmp_path / "stream-plan.json"
         path.write_text(json.dumps(access.public_dict()))
-        diagnostic = "共享-assemble-01" if fault == "mixed_keys" else "工程验收50-01"
+        p1_case = "共享-assemble-01" if fault == "mixed_keys" else "工程验收50-01"
         assert main(["plan", "--service-access", str(path), "--select", "共享-render-02",
-                     "--select", diagnostic, "--max-requests", "4", "--out", str(saved)]) == 0
+                     "--select", p1_case, "--max-requests", "4", "--out", str(saved)]) == 0
         plan = json.loads(capsys.readouterr().out)
         assert main(["doctor", "--service-access", str(path), "--plan", str(saved)]) == 0
         assert not json.loads(capsys.readouterr().out)["endpoint_probe"] and not requests
         args = ["run", "--service-access", str(path), "--plan", str(saved), "--execute"]
         if fault == "mixed_keys":
-            assert plan["opt_in_cases"] == [diagnostic]
+            assert plan["opt_in_cases"] == [p1_case]
             assert main(args) == 2
             blocked = json.loads(capsys.readouterr().out)
             assert blocked["error"]["code"] == "opt_in_ack_required"
@@ -440,7 +442,7 @@ def test_stream_diagnostic_exit_does_not_change_p0_gate(endpoint, tmp_path, caps
         assert len(requests) == report["actual_requests"] == report["planned_requests"] == 4
         assert report["status"] == {0: "passed", 1: "failed", 2: "incomplete"}[exit_status]
         gate = report["gate_summary"]
-        assert gate["required_cases"] == 1
+        assert gate["required_cases"] == 2
         rows = [row["status"] for row in report["results"]]
         if fault == "pending_zero":
             assert gate["status"] == "failed" and gate["failures"] == ["共享-render-02"]
@@ -451,10 +453,12 @@ def test_stream_diagnostic_exit_does_not_change_p0_gate(endpoint, tmp_path, caps
             assert problem["path"] == ["response", "chunks", 1, "choices", 0, "internal_content", 0, "logprobs", 0]
             assert not evidence(report, 1)["response"]["errors"]
         else:
-            assert gate["status"] == "passed"
+            assert gate["status"] == report["status"]
+            assert gate["failures"] == ([p1_case] if exit_status == 1 else [])
+            assert gate["gaps"] == ([p1_case] if exit_status == 2 else [])
             assert rows == ["passed", "passed", "passed", row_status]
         last = report["results"][-1]
-        assert last["id"] == diagnostic and last["role"] == "diagnostic"
+        assert last["id"] == p1_case and last["role"] == "gate"
         assert {problem["code"] for problem in last["problems"]} == ({code} if code else set())
         if fault == "mixed_keys":
             assert requests[-1]["parallel_tool_calls"] is True and requests[-1]["reasoning_effort"] == "max"

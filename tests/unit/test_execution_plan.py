@@ -312,3 +312,62 @@ def test_yaml_cache_is_content_keyed_isolated_and_command_local(tmp_path, monkey
     with contract_reads():
         assert read_yaml(path)["features"] == ["modified"]
         assert len(loads) == 3
+
+
+@pytest.mark.parametrize("alias", ["max_tokens", "max_completion_tokens"])
+def test_attachment_replay_uses_literal_fields_and_tracks_redactions(service, monkeypatch, alias):
+    from collections import Counter
+    from novita_self_test.case_catalog import load_cases
+    from novita_self_test.request_preparation import materialize_step
+    monkeypatch.setenv("NVST_TOKEN_PARAM", alias)
+    service = replace(service, think_mode="kimi")
+    cases = [c for c in load_cases() if "attachment" in c["tags"]]
+    assert len(cases) == 37
+    documents = {}
+    seen = Counter()
+    for c in cases:
+        src = c["source"]
+        if src["path"] not in documents:
+            documents[src["path"]] = list(map(json.loads, (ROOT / src["path"]).read_bytes().splitlines()))
+        rows = documents[src["path"]]
+        k = int(src["test"].split()[-1])
+        image = "image" in c["tags"]
+        original = rows[k-1] if image else next(r for r in rows if r["line"] == k)
+        expected = original["transformed_request" if image else "request"]
+        step = c["steps"][0]
+        wire = materialize_step(step, c, service, c["modes"][0], ROOT)
+        assert canonical_hash(wire) == canonical_hash({**expected, "model": service.served_model})
+        redacted = k == 4 if image else k in (20, 24, 29, 101)
+        fidelity = "redacted" if redacted else "source"
+        assert "attachment-" + fidelity in c["tags"] and src["attachment"]["fidelity"] == fidelity
+        seen[fidelity] += 1
+        if not image:
+            assert step["expect"]["tools"] == "required" and step["expect"]["finish_reason"] == "tool_calls"
+        else:
+            assert step["expect"]["finish_reason"] == original["expected_finish_reason"]
+        if not image and k == 0:
+            assert "max_tokens" not in wire and "stream" not in wire and c["max_output_tokens"] == 131072
+        if not image and k == 101:
+            assert wire["stream"] is False and wire["stream_options"]["include_usage"] is True
+            assert wire["max_completion_tokens"] == 16384 and "max_tokens" not in wire
+            with pytest.raises(ConfigError, match="reviewed attachment"):
+                materialize_step({**step, "token_parameter": "max_tokens"}, c, service, "nonstream", ROOT)
+    assert seen == {"source": 32, "redacted": 5}
+
+
+def test_redacted_receipt_needs_exact_frozen_fixture(service):
+    from novita_self_test.config import redact
+    from novita_self_test.saved_run import _request_matches
+    service = replace(service, think_mode="kimi")
+    plan = create_plan(model=service.model_family, selectors=["工程验收27-01"], service=service)
+    request = verify_plan(plan, service)[0].request
+    unit = plan["units"][0]
+    assert canonical_hash(request) != canonical_hash(redact(request))
+    receipt = {"request": redact(request), "request_sha256": canonical_hash(request)}
+    assert _request_matches(receipt, plan, unit)
+    wrong = {**receipt, "request": {**receipt["request"], "model": "different"}}
+    assert not _request_matches(wrong, plan, unit)
+    assert not _request_matches(receipt, plan, {**unit, "binding_sha256": canonical_hash({})})
+    path = plan["cases"][0]["steps"][0]["request_fixture"]
+    plan["inputs"][path] = "0"*64
+    assert not _request_matches(receipt, plan, unit)

@@ -31,7 +31,7 @@ from .execution_plan import check_output_budget, verify_plan
 from .model_contract import load_profile
 from .item_rollup import item_summary
 from .report_comparison import scenario_bindings, scenario_identity
-from .reporting import summarize, summary_lines
+from .reporting import evidence_lines, summarize, summary_lines
 from .request_preparation import MAX_RESPONSE_BYTES, prepare_steps, token_parameter
 from .scenario_binding import bind_request
 from .stream_checks import check_stream
@@ -284,7 +284,8 @@ def parse_reply(status: int, text: str, *, stream: bool, headers: dict[str, str]
             _capture_usage(reply, chunk)
             if not choices:
                 summary_count += 1
-                if not any(slot["finish_count"] for slot in slots.values()) or usage_of(chunk) is None:
+                if (len(slots) != expected or not all(slot["finish_count"] for slot in slots.values())
+                        or usage_of(chunk) is None):
                     reply.errors.append(WireIssue("stream_usage_order_invalid", "usage summary must follow finish and contain usage"))
                 if summary_count > 1:
                     reply.errors.append(WireIssue("stream_usage_duplicate", "duplicate usage summary"))
@@ -436,7 +437,8 @@ def assert_reply(reply: Reply, expect: dict[str, Any], previous: list[Reply], *,
     for problems in attempts:
         if all(problem["code"] == "rejection_cause_unconfirmed" for problem in problems):
             return problems
-    best = min(range(len(attempts)), key=lambda index: len(attempts[index]))
+    best = min(range(len(attempts)), key=lambda index: (
+        alternatives[index]["status"] != reply.status, len(attempts[index])))
     return [issue("alternative_none_matched", "no accepted outcome for this requirement matched",
                   actual={"closest": best, "attempts": len(attempts)}, path=["expect", "any_of"]), *attempts[best]]
 
@@ -520,6 +522,10 @@ def _assert_expectation(reply: Reply, expect: dict[str, Any], previous: list[Rep
         return problems
     if candidates := expect.get("multi_candidate"):
         _assert_multi_candidate(reply, candidates["n"], add, protocol)
+        if (request and request.get("stream") and request.get("stream_options", {}).get("include_usage")
+                and reply.done and not any(c.get("choices") == [] and isinstance(c.get("usage"), dict)
+                                           for c in reply.chunks)):
+            add("stream_usage_summary_missing", "multi-candidate stream requires a final usage summary")
         return problems
     if reply.finish_reason is not None and reply.finish_reason not in FINISH_REASONS | protocol.abnormal_endings:
         add("finish_reason_invalid", "finish reason is outside the selected protocol", sorted(FINISH_REASONS | protocol.abnormal_endings), reply.finish_reason)
@@ -771,6 +777,8 @@ def _suite_row(report: dict[str, Any]) -> dict[str, Any]:
             "official": report.get("official"), "collected": report.get("collected"),
             "comparable": report.get("comparable"), "match": report.get("match"),
             "breakdown": report.get("breakdown"),
+            **{key: report[key] for key in ("baseline", "baseline_state", "baseline_match", "pytest_status", "k3_workers",
+                                          "focus", "http", "collection", "inputs", "environment", "parameter_matrix") if key in report},
             **({"provenance": report["provenance"]} if report.get("provenance") else {})}
 
 
@@ -929,7 +937,8 @@ def run_plan(plan: dict[str, Any], service: ServiceAccess, *, max_requests: int,
                                           for target in service.source_targets],
                                 "recorded": bool(service.source_targets),
                                 "note": "Caller-declared engine revision, not verified against the running service."},
-                     "gate_summary": {**gate_summary(plan["cases"], results, plan["repeat"]),
+                     "gate_summary": {**gate_summary(plan["cases"], results, plan["repeat"],
+                                                       rollup["items"] if rollup else None),
                                       **({"items": rollup["gate"]} if rollup else {})},
                      "items": rollup["items"] if rollup else [],
                      "summary": summarize(rollup["items"] if rollup else [], results, plan.get("selection"), stop_reason),
@@ -945,6 +954,7 @@ def run_plan(plan: dict[str, Any], service: ServiceAccess, *, max_requests: int,
         c = report["contract"]
         lines.extend([f"Contract `{c['vendor']}/{c['release']}@{c['revision']}` via `{c['protocol']}`",
                       f"Contract SHA-256 `{c['sha256']}`", ""])
+    lines.extend(evidence_lines(report))
     lines.extend(summary_lines(report["summary"]))
     lines.extend(["", "## Unit receipts", ""])
     for result in report["results"]:

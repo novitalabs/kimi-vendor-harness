@@ -63,6 +63,7 @@ to the selected model and never select an external suite.
 | `streaming-p0`, `streaming-p1` | The corresponding official stream rows |
 | `tool-calling`, `structured-output` | Tools, tool history, choice and response formats |
 | `usage`, `multimodal` | Usage reporting and media handling |
+| `attachments`, `attachment-source`, `attachment-redacted` | All 37 attachment requests, the 32 matching source JSON except model, or the five with sanitized messages |
 | `engineering` | All engineering rows with available witnesses, including opt-in cases |
 
 The Kimi profile derives `group:thinking` from `thinking_items`. Keep a single
@@ -74,7 +75,8 @@ Rows without witnesses remain visible in the coverage report.
 
 `contract.usage_policy` specifies the expected default limit and the meaning
 of completion counts. The K3.1 default of 131072 is used only to estimate
-a request that intentionally omits its output limit. A short successful
+a request that intentionally omits its output limit. The current engineering
+selection has two such requests, the cap probe and OpenClaw line 0. A short successful
 reply cannot verify the default. Engineering row 2 remains partial.
 
 For `pending_channel_prefix`, a length-limited reply with only reasoning,
@@ -154,8 +156,8 @@ positive and negative fixtures before registration.
 The Kimi adapter owns the K3.1 extensions. Kimi deployments still require
 the correct `think_mode` in their access file. The literal and canonical
 field rules in the [thinking guide](../knowledge/reasoning/README.md) still
-apply. KVV preserves its own invocation and grading. Only the four registered
-KVV drivers can run here. External methods from another vendor stay external
+apply. The five registered KVV suites preserve upstream pytest assertions
+and grading. The focused thinking file is a subset of K3 features. External methods from another vendor stay external
 until their runners and report contracts are implemented.
 
 No profile imports arbitrary Python or starts a subprocess. Protocol names

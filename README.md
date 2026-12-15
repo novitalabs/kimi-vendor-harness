@@ -19,9 +19,11 @@ and its command is `kimi-harness`.
 Multi-vendor and multi-release isolation is tested with synthetic fixtures.
 Accuracy and stress suites retain their own scoring.
 
-The K3.1 catalog has **144 endpoint cases**. Default `smoke` is **9 cases
-/ 13 HTTP requests**. `--select all` plans **183 requests**. 54 cases are `opt_in`
-and additionally need `--allow-opt-in`.
+The K3.1 catalog has **145 endpoint cases**. Default `smoke` is **9 cases
+/ 13 HTTP requests**. `--select all` plans **184 requests**. 54 cases are `opt_in`
+and additionally need `--allow-opt-in`. The engineering selection budgets
+1,110,696 output tokens, including two estimated server defaults. External
+vendor suites have separate costs.
 
 Use `kimi-harness plan --select group:thinking --format summary` to preview the
 reviewed ten-row selection. The [contract groups](docs/model-contracts.md#test-groups)
@@ -119,66 +121,40 @@ Validation checks vector structure. A component result requires an adapter.
 
 ## Official suites: run theirs, don't rewrite it
 
-Four accuracy rows name a suite Moonshot owns, not a wire case this repository
-can author. Those suites live in the `Kimi-Vendor-Verifier` checkout on the
-build server (`sources/provenance.yaml` records the commit and path). The
-harness invokes them and reads pytest's own counts — it never reimplements,
-parses or scores a test.
+The four sheet rows and the supplemental malformed-tool rejection suite run
+in the external Moonshot checkout. The K3.1 contract pins two populations.
+
+| `--baseline` | Commit | K3 features | Prompt tokens | Params | JSON Schema | Tool rejection |
+|---|---|---:|---:|---:|---:|---:|
+| `regression` (default) | `2839935` | 122 | 220 | 19 | 548 | 3 |
+| `certification` (candidate) | `cbea4c2` | 120 | 75 | 19 | 490 | 3 |
+
+The certification candidate reproduces the four published counts. The
+vendor has not confirmed its revision. Use a clean clone with materialized
+LFS files. The commands below are offline. `--collect-only` loads the trusted
+checkout and compares the full pytest node list against its digest.
 
 ```bash
-kimi-harness suite list                       # the four suites and their official counts
-kimi-harness suite run --suite params \
+kimi-harness suite list --baseline regression
+kimi-harness suite run --suite params --baseline certification \
+  --checkout "$KVV_CANDIDATE" --service-access "$ACCESS" \
+  --python "$KVV_PYTHON" --collect-only
+kimi-harness suite run --suite k3-features --focus thinking \
   --checkout "$KVV_CHECKOUT" --service-access "$ACCESS" \
-  --python "$KVV_CHECKOUT/.venv/bin/python"   # prints the command, runs nothing
-kimi-harness suite run --suite params --checkout "$KVV_CHECKOUT" \
-  --service-access "$ACCESS" --python "$KVV_CHECKOUT/.venv/bin/python" --execute
+  --python "$KVV_PYTHON" --collect-only
 ```
 
-| Suite | Target | Official result | Official flags |
-|---|---|---|---|
-| `k3-features` | `tests/k3_features` | 112 passed, 8 skipped | `-ra -v` |
-| `prompt-tokens` | `tests/prompt_tokens` | 75 passed | `-ra -v` |
-| `params` | `tests/params` | 19 passed | `-v` |
-| `tool-call-json-schema` | `tests/tool_call_json_schema` | 490 passed | `-n 4 --thinking --reruns 3 --reruns-delay 2 -ra -v` |
+`suite run` without `--collect-only` or `--execute` prints a preview.
+Execution requires its own approved traffic budget. The suites own their
+retries, concurrency and costs. `endpoint_requests` stays null. Compare
+`pytest_status`, `counts`, `baseline_match`, `http` and the sheet's
+`comparable` / `match` independently. The [official suite guide](docs/accuracy.md)
+explains the 31 parameter probes, native thinking slice and benchmark plans.
 
-Those flags come from the checkout's own README and are applied automatically.
-They are not decoration: on `tool-call-json-schema`, omitting `--thinking` sends
-`thinking:{type:disabled}` instead of `enabled`, so a run without it measures a
-different contract than the one the sheet certifies. `--reruns 3` likewise
-decides whether a single sampled miss counts as a failure. Passing different
-flags is not a faster run of the same test.
-
-Check the tally fields together. `counts` is what pytest printed,
-`collected` is what that adds up to, `official` is the sheet's number, and
-`match` is whether they agree. `match` is only computed when `comparable` is
-true — that is, when this checkout collects the same number of tests the sheet
-reports. When it collects a different number (a newer revision adds cases, or
-adds offline mock assertions) the report says `official_suite_not_comparable`
-and leaves `match` null, because "your 75 became my 220" is a property of the
-checkout, not a verdict on the deployment. A `match` is still not a pass claim:
-it says the official suite produced the official tally. `endpoint_requests` is always `null` because the suite makes its
-own traffic, which this repository cannot count. A count mismatch is reported,
-never rounded to the nearest expected value.
-
-The key travels through `KIMI_API_KEY` in the child environment, never argv:
-pytest writes its command line into the process table, where a `--api-key` would
-be readable by every user on the host.
-
-KVV keeps its case data in Git LFS. A checkout that never ran `git lfs pull`
-still has every test file and directory, but collects fewer cases — a low count
-that measures the checkout, not the deployment. `suite run` looks for LFS
-pointer files and refuses with `official_suite_lfs_unfetched` instead of
-reporting that number.
-
-For official evidence, inspect `provenance`. A matched tally requires the
-contract's full verifier Git revision, clean checkout, materialized data,
-bound target and reviewed command to produce a pass. A matching count from
-an unverified checkout or altered selection remains incomplete. A real
-test failure remains visible. Use `--endpoint-only` for diagnostic counts.
-
-`精度验收-k3-features` – `精度验收-tool-call-json-schema` carry `method: KVV:<suite>`, so `items entry` resolves them
-to a `suite run` command. The other precision rows are benchmarks this harness
-only prints a launcher for — see [accuracy](docs/accuracy.md).
+Engineering row 8 selects all P0 and P1 cases. P2 diagnostics stay visible
+in raw evidence. A shared response can fail ID format alone without failing
+its other checks. `summary.source_conflicts` names disputed requirements
+and the affected request numbers. The raw document verdict stays intact.
 
 ### Relaying a suite result into the report
 
@@ -192,7 +168,8 @@ kimi-harness run --plan "$PLAN" --service-access "$ACCESS" --execute \
 ```
 
 The report carries `official_suites` and the matching accuracy row. Only a
-successful official run with a comparable, matching tally can yield `passed`.
+verified full run on a confirmed certification baseline with a comparable,
+matching tally can yield `passed` on a sheet row.
 See the [agent protocol](docs/agent-use.md#official-suite-results) for failure,
 diagnostic and incomplete runs. The loader checks `official-suite.schema.json`.
 Verify the origin and target of the file separately.
@@ -202,11 +179,9 @@ Verify the origin and target of the file separately.
 Some suites ship offline tests that assert a Mock client and never open a
 socket. Those tests belong to the official tally, but taking `passed` as endpoint
 coverage would be wrong: `prompt-tokens` collects 220 of which 148 are offline,
-so its `passed` describes the suite as much as the deployment. Every report
-carries `breakdown: {collected, offline, endpoint}`, and `--endpoint-only`
-deselects the declared offline tests for a view that only counts real requests.
-That view is labelled `mode: endpoint_only` — it is a diagnostic, not the
-official invocation.
+so its `passed` describes the suite as much as the deployment. Collection exposes the node digest and a breakdown by test type.
+`--endpoint-only` deselects declared offline tests. Its diagnostic count
+can include skips or retries. Inspect `http` for observed response codes.
 
 ## CLI
 

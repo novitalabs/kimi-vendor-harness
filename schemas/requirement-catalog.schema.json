@@ -33,6 +33,8 @@
           "method": {"type": ["string", "null"]},
           "gap_reason": {"type": ["string", "null"]},
           "witnesses": {"type": "array", "items": {"type": "string"}},
+          "conflicts": {"$ref": "requirement-items.schema.json#/$defs/item/properties/conflicts"},
+          "aggregate_of": {"type": "array", "items": {"type": "string"}},
           "selected_witnesses": {"type": "array", "items": {"type": "string"}}
         }
       }

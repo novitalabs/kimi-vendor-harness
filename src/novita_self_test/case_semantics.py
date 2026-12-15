@@ -33,6 +33,8 @@ def _validate_stream_checks(expect: dict, request: dict, mode: str) -> None:
 
 
 def validate_step(step: dict, request: dict, *, mode: str | None = None) -> None:
+    if step.get("omit_stream_parameter") and mode == "stream":
+        raise ConfigError("case_invalid", "streaming requires an explicit stream flag", path=["omit_stream_parameter"])
     if step.get("omit_token_parameter") and "token_parameter" in step:
         raise ConfigError("case_invalid", "cannot pin and omit the token parameter", path=["token_parameter"])
     kwargs = request.get("chat_template_kwargs")

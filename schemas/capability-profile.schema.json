@@ -44,7 +44,7 @@
           }
         },
         "suite_source": {"type": "string", "minLength": 1},
-        "suites": {"type": "array", "uniqueItems": true, "items": {"enum": ["k3-features", "prompt-tokens", "params", "tool-call-json-schema"]}},
+        "suites": {"type": "array", "uniqueItems": true, "items": {"enum": ["k3-features", "prompt-tokens", "params", "tool-call-json-schema", "toolcall-reject-cases"]}},
         "test_groups": {
           "type": "object", "propertyNames": {"pattern": "^[a-z][a-z0-9_-]*$"},
           "additionalProperties": {"type": "array", "minItems": 1, "uniqueItems": true,

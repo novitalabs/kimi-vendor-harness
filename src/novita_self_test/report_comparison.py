@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .config import ConfigError, canonical_hash, strict_json
 from .contracts import SCHEMA_VERSION, validate_contract
-from .item_rollup import case_status, item_verdict
+from .item_rollup import case_status, item_verdict, scoped_unit
 
 
 def scenario_identity(case: dict, plan: dict) -> str:
@@ -159,6 +159,8 @@ def _same_item_evidence(baseline: dict, candidate: dict, left: dict, right: dict
                 and all(a.get(k) == b.get(k) for k in ("suite", "revision", "mode", "invocation_sha256")))
     if not baseline.get("contract"):
         return True  # Legacy, unbound reports had no witness bindings.
+    if any(left.get(key) != right.get(key) for key in ("aggregate_of", "other_assertions", "conflicts")):
+        return False
     ids = {w["case"] for w in left.get("witnesses", [])}
     return bool(ids) and ids <= comparable and ids == {w["case"] for w in right.get("witnesses", [])}
 
@@ -178,9 +180,11 @@ def item_delta(baseline: dict, candidate: dict, comparable: set[str] | None = No
         if left == right:
             continue
         matched = _same_item_evidence(baseline, candidate, a, b, comparable)
+        # The native regression population may be verified while the sheet row stays partial.
+        native_pass = left == "partial" and (a.get("suite") or {}).get("status") == "passed"
         rows.append({"id": item_id, "before": left, "after": right,
                      "transition": "fixed" if matched and left == "failed" and right == "passed"
-                     else "regressed" if matched and left in {"passed", "observed"} and right == "failed"
+                     else "regressed" if matched and (native_pass or left in {"passed", "observed"}) and right == "failed"
                      else "changed_evidence"})
     return rows
 
@@ -218,7 +222,7 @@ def _index(report: dict) -> tuple[dict, set[str]]:
                 invalid.update(declared)
         for w in item.get("witnesses", []):
             key = w["case"]
-            rows = groups.get(key, [])
+            rows = [scoped_unit(item, u) for u in groups.get(key, [])]
             if (not rows or ("status" in w and w["status"] != case_status(rows))
                     or ("units" in w and w["units"] != dict(Counter(r["status"] for r in rows)))):
                 invalid.add(key)

@@ -54,12 +54,16 @@ means adding a file **and** listing it in `documents`.
 | `coverage` | yes | `wired`, `partial`, or `gap` |
 | `stage` | when `entry=wire` | the pipeline step the row lands on: one of `validate`, `normalize`, `render`, `constrain`, `sample`, `tool`, `structured`, `assemble`, `usage`, `component`. It names a page under `knowledge/pipeline/`, so a failure routes to a document. `null` only where no stage owns the requirement |
 | `witnesses` | when `wired`/`partial` | endpoint case ids that can fail this row |
+| `assertions` | optional | Codes specifically owned by this row for its shared witnesses. Unclaimed errors remain shared. |
+| `aggregate_of` | optional | Mandatory leaf wire rows whose union of cases this item selects. A gap prevents full coverage. |
+| `conflicts` | optional | Reviewed case and step indices, competing source and both expectations. Does not edit the raw verdict. |
+| `benchmark` | external job | Native task ID, effort and sheet cap. Preview uses the selected source. |
 | `model_checks` | optional on partial wire rows | independent model-input expectations for a positive witness step, checked by [thinking verification](thinking-verification.md) for every mode and repetition |
 | `gap_reason` | when `gap` | why no case exists; a gap cannot also carry witnesses |
 | `notes` | when `partial` | what is still missing |
 | `purpose` | optional | the sheet's own 用途 column, copied; it says which review the row belongs to |
 | `official_result` | optional | the document's own expected number or pass count |
-| `method` | when `external` | the suite or procedure that owns the verdict. `KVV:<suite>` names one of the four suites `kimi-harness suite list` knows, so `items entry` can resolve a runnable command; any other value is printed as a name and stays unresolved |
+| `method` | when `external` | the suite or procedure that owns the verdict. `KVV:<suite>` names a suite listed in the contract. Four have a sheet row. Tool rejection is supplemental. Other external methods need an explicit entry or stay unresolved |
 
 ## Procedure
 

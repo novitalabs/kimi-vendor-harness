@@ -27,9 +27,29 @@ def checkout(tmp_path: Path, target: str) -> Path:
     return tmp_path
 
 
-def test_catalog_exposes_the_four_sheet_rows():
+@pytest.fixture
+def pinned_params(monkeypatch):
+    """A verified 19-node fixture, so tests of result handling reach the mocked subprocess."""
+    from novita_self_test import suite
+    from novita_self_test.kvv_policy import policy
+    from novita_self_test.model_contract import load_profile
+
+    manifest = policy(load_profile("kimi-k31-pro"), "regression")
+    collection = manifest["collections"]["params"]
+    monkeypatch.setattr(suite, "checkout_revision", lambda _: PIN)
+    monkeypatch.setattr(suite, "checkout_clean", lambda _: True)
+    monkeypatch.setattr(suite, "inputs", lambda _: {k: manifest[k] for k in ("dataset_sha256", "lock_sha256")})
+    monkeypatch.setattr(suite, "collect_breakdown", lambda *a: {
+        "collected": 19, "endpoint": 19, "offline": 0, "node_sha256": collection["sha256"]})
+    monkeypatch.setattr(suite, "observations", lambda _: {
+        "statuses": {"200": 17, "400": 14}, "service_faults": 0, "parameters": suite.parameter_matrix(), "versions": {"pytest": "test"}, "observed": True})
+    monkeypatch.setenv("KIMI_API_KEY", "fixture-only")
+
+
+def test_catalog_exposes_four_sheet_rows_and_supplemental_suite():
     names = {row["suite"] for row in suite_rows()}
-    assert names == {"k3-features", "prompt-tokens", "params", "tool-call-json-schema"}
+    assert names == {"k3-features", "prompt-tokens", "params", "tool-call-json-schema", "toolcall-reject-cases"}
+    assert load_suite("toolcall-reject-cases")["official"] is None
     assert load_suite("k3-features")["official"] == {"passed": 112, "skipped": 8}
 
 
@@ -101,7 +121,7 @@ def test_without_execute_nothing_runs_and_the_report_is_blocked(tmp_path):
     assert report["problems"][0]["code"] == "official_suite_authorization_required"
 
 
-def test_execute_sets_the_key_in_the_environment_only(tmp_path, monkeypatch):
+def test_execute_sets_the_key_in_the_environment_only(tmp_path, monkeypatch, pinned_params):
     """The key must never reach argv: pytest writes its command line to ps."""
     root = checkout(tmp_path, "tests/params")
     seen: dict[str, object] = {}
@@ -118,19 +138,17 @@ def test_execute_sets_the_key_in_the_environment_only(tmp_path, monkeypatch):
 
     monkeypatch.setenv("KIMI_API_KEY", "sk-live-secret-value-1234")
     monkeypatch.setattr("novita_self_test.suite._git", lambda *a, **k: type("C", (), {"returncode": 1, "stdout": b""})())
-    monkeypatch.setattr("novita_self_test.suite.collect_breakdown", lambda *a, **k: None)
     monkeypatch.setattr("novita_self_test.suite.subprocess.run", fake_run)
     report = run_suite("params", checkout=root, service=service(), execute=True)
     assert "sk-live-secret-value-1234" not in " ".join(seen["command"])
     assert seen["env"]["KIMI_API_KEY"] == "sk-live-secret-value-1234"
-    assert report["status"] == "incomplete"  # This synthetic checkout has no Git identity.
+    assert report["status"] == "passed"  # Verified regression population only.
     assert report["match"] is True
     assert report["counts"] == {"passed": 19}
 
 
-def test_missing_counts_fail_the_run(tmp_path, monkeypatch):
+def test_missing_counts_fail_the_run(tmp_path, monkeypatch, pinned_params):
     root = checkout(tmp_path, "tests/params")
-    monkeypatch.setattr("novita_self_test.suite.collect_breakdown", lambda *a, **k: None)
     monkeypatch.setattr("novita_self_test.suite.subprocess.run",
                         lambda command, **kwargs: type("C", (), {"returncode": 5, "stdout": b"no tests ran in 0.01s\n", "stderr": b""})())
     report = run_suite("params", checkout=root, service=service(), execute=True)
@@ -138,7 +156,7 @@ def test_missing_counts_fail_the_run(tmp_path, monkeypatch):
     assert report["problems"][0]["code"] == "official_suite_output_unparsable"
 
 
-def test_a_different_count_is_reported_not_rounded(tmp_path, monkeypatch):
+def test_a_different_count_is_reported_not_rounded(tmp_path, monkeypatch, pinned_params):
     root = checkout(tmp_path, "tests/params")
     monkeypatch.setattr("novita_self_test.suite.subprocess.run",
                         lambda command, **kwargs: type("C", (), {"returncode": 1, "stdout": b"1 failed, 18 passed in 3.00s\n", "stderr": b""})())
@@ -150,7 +168,7 @@ def test_a_different_count_is_reported_not_rounded(tmp_path, monkeypatch):
     assert report["match"] is False
 
 
-def test_timeout_is_a_failure_not_a_crash(tmp_path, monkeypatch):
+def test_timeout_is_a_failure_not_a_crash(tmp_path, monkeypatch, pinned_params):
     root = checkout(tmp_path, "tests/params")
 
     def run(command, **kwargs):
@@ -162,7 +180,7 @@ def test_timeout_is_a_failure_not_a_crash(tmp_path, monkeypatch):
     assert report["problems"][0]["code"] == "official_suite_timeout"
 
 
-def test_report_serializes_without_the_key(tmp_path, monkeypatch):
+def test_report_serializes_without_the_key(tmp_path, monkeypatch, pinned_params):
     root = checkout(tmp_path, "tests/params")
     monkeypatch.setenv("KIMI_API_KEY", "sk-live-secret-value-1234")
     monkeypatch.setattr("novita_self_test.suite.subprocess.run",
@@ -224,7 +242,7 @@ def test_a_non_git_checkout_reports_no_revision(tmp_path):
     assert checkout_revision(root) is None
 
 
-def test_a_checkout_that_collects_other_counts_is_not_comparable(tmp_path, monkeypatch):
+def test_a_checkout_that_collects_other_counts_is_not_comparable(tmp_path, monkeypatch, pinned_params):
     """The sheet's totals were taken on the vendor's tree, not on this checkout.
 
     Saying "not comparable" is different from claiming a mismatch: three of the
@@ -244,7 +262,7 @@ def test_a_checkout_that_collects_other_counts_is_not_comparable(tmp_path, monke
     assert "official_suite_not_comparable" in [p["code"] for p in report["problems"]]
 
 
-def test_equal_totals_are_compared_key_by_key(tmp_path, monkeypatch):
+def test_equal_totals_are_compared_key_by_key(tmp_path, monkeypatch, pinned_params):
     root = checkout(tmp_path, "tests/params")
     monkeypatch.setattr("novita_self_test.suite._git",
                         lambda *a, **k: type("C", (), {"returncode": 1, "stdout": b""})())
@@ -357,7 +375,8 @@ def test_a_comparable_pass_requires_confirmed_provenance():
     report = _report(status="passed", problems=[], comparable=True, match=True,
                      counts={"passed": 75}, collected=75, exit_code=0)
     assert item_verdict(_item(), {}, set(), {"prompt-tokens": report})["verdict"] == "blocked"
-    report.update(revision=PIN, provenance={"verified": True, "expected_revision": PIN})
+    report.update(revision=PIN, baseline="certification", baseline_state="confirmed",
+                  provenance={"verified": True, "expected_revision": PIN})
     assert item_verdict(_item(), {}, set(), {"prompt-tokens": report})["verdict"] == "passed"
 
 
@@ -370,7 +389,8 @@ def test_an_inconsistent_suite_result_cannot_certify_a_row(change):
 
     report = _report(status="passed", problems=[], comparable=True, match=True,
                      counts={"passed": 75}, collected=75, exit_code=0)
-    report.update(revision=PIN, provenance={"verified": True, "expected_revision": PIN})
+    report.update(revision=PIN, baseline="certification", baseline_state="confirmed",
+                  provenance={"verified": True, "expected_revision": PIN})
     report.update(change)
     assert item_verdict(_item(), {}, set(), {"prompt-tokens": report})["verdict"] == "blocked"
 
@@ -381,9 +401,9 @@ def test_an_inconsistent_suite_result_cannot_certify_a_row(change):
     ("lfs", "not_run"),
     ("count_mismatch", "failed"),
     ("endpoint_only", "partial"),
-    ("official", "passed"),
+    ("official", "partial"),
 ])
-def test_saved_suite_relay_requires_a_successful_official_run(tmp_path, monkeypatch, outcome, verdict):
+def test_saved_suite_relay_requires_a_successful_official_run(tmp_path, monkeypatch, pinned_params, outcome, verdict):
     from novita_self_test.item_rollup import item_verdict
     from novita_self_test.suite import load_suite_report
 
@@ -401,7 +421,6 @@ def test_saved_suite_relay_requires_a_successful_official_run(tmp_path, monkeypa
 
     monkeypatch.setattr("novita_self_test.suite.checkout_revision", lambda root: PIN)
     monkeypatch.setattr("novita_self_test.suite.checkout_clean", lambda root: True)
-    monkeypatch.setattr("novita_self_test.suite.collect_breakdown", lambda *a, **k: None)
     monkeypatch.setattr("novita_self_test.suite.subprocess.run", fake_pytest)
     report = run_suite("params", checkout=root, service=service(), execute=True,
                        endpoint_only=outcome == "endpoint_only")
@@ -453,26 +472,29 @@ PIN = "28399351e21dfb5ed94d509c7fb1874b1fea7d20"
 @pytest.mark.parametrize("revision,clean,args,expected", [
     (PIN, True, [], "passed"),
     (PIN, True, ["--color=no"], "passed"),
-    (None, True, [], "incomplete"),
-    ("f" * 40, True, [], "incomplete"),
-    (PIN, False, [], "incomplete"),
-    (PIN, None, [], "incomplete"),
+    (None, True, [], "blocked"),
+    ("f" * 40, True, [], "blocked"),
+    (PIN, False, [], "blocked"),
+    (PIN, None, [], "blocked"),
     (PIN, True, ["-k", "only_a_subset"], "incomplete"),
 ])
-def test_count_alone_cannot_confirm_official_run(tmp_path, monkeypatch, revision, clean, args, expected):
+def test_count_alone_cannot_confirm_official_run(tmp_path, monkeypatch, pinned_params, revision, clean, args, expected):
     from novita_self_test.item_rollup import item_verdict
 
     root = checkout(tmp_path, "tests/params")
     monkeypatch.setattr("novita_self_test.suite.checkout_revision", lambda _: revision)
     monkeypatch.setattr("novita_self_test.suite.checkout_clean", lambda _: clean)
-    monkeypatch.setattr("novita_self_test.suite.collect_breakdown", lambda *a, **k: None)
     monkeypatch.setattr("novita_self_test.suite.subprocess.run",
                         lambda command, **kw: subprocess.CompletedProcess(command, 0, b"19 passed in 1s", b""))
     r = run_suite("params", checkout=root, service=service(), execute=True, extra=args)
-    assert r["status"] == expected and r["match"] is True
+    assert r["status"] == expected
+    if expected == "blocked":
+        assert not r["executed"] and r["counts"] is None
+        return
+    assert r["match"] is True
     assert r["provenance"]["verified"] is (expected == "passed")
     row = item_verdict(_item(method="KVV:params"), {}, set(), {"params": r})
-    assert row["verdict"] == ("passed" if expected == "passed" else "partial")
+    assert row["verdict"] == "partial"  # The regression baseline cannot certify a sheet row.
     validate_contract(r, "official-suite.schema.json")
 
 
@@ -502,3 +524,114 @@ def test_suite_cannot_certify_headers_it_does_not_forward(tmp_path, monkeypatch)
     with pytest.raises(ConfigError) as exc:
         build_command(tmp_path, load_suite("params"), service(), extra=["--api-key"])
     assert exc.value.code == "credential_material_forbidden"
+
+def test_candidate_reproduces_counts_without_certification():
+    rows = {r["suite"]: r for r in suite_rows(baseline="certification")}
+    assert {r["state"] for r in rows.values()} == {"candidate"}
+    assert {r["commit"] for r in rows.values()} == {"cbea4c25fcaab42dc7acec65a54e89f831be481d"}
+    assert sum(r["collection"]["nodes"] for r in rows.values()) == 707
+    assert sum(r["collection"]["nodes"] for r in suite_rows()) == 912
+    for row in rows.values():
+        if row["official"]:
+            assert row["collection"]["nodes"] == sum(row["official"].values())
+
+
+def test_native_thinking_is_a_subset_not_a_new_sheet_score(tmp_path):
+    path = tmp_path / "tests/k3_features/test_thinking_effort.py"
+    path.parent.mkdir(parents=True)
+    path.touch()
+    r = run_suite("k3-features", service=service(), checkout=tmp_path, focus="thinking")
+    assert r["command"][3] == "tests/k3_features/test_thinking_effort.py"
+    assert r["collection"]["nodes"] == 16 and r["collection"]["skipped"] == 4
+    assert r["official"] is None and r["match"] is None and not r["executed"]
+    validate_contract(r, "official-suite.schema.json")
+    with pytest.raises(ConfigError):
+        run_suite("params", service=service(), checkout=tmp_path, focus="thinking")
+
+
+def test_suite_env_is_fixed_and_no_inherited_credential(tmp_path, monkeypatch):
+    from novita_self_test.kvv_policy import child_environment
+    for key in ("KVV_TOKEN_PARAM", "WALLE_CASE_DIR", "WALLE_SELECTION", "WALLE_MAX_TOKENS",
+                "ENABLE_THINKING_EFFORT", "PYTEST_ADDOPTS", "KIMI_API_KEY", "TOOL_JSON_REPORT"):
+        monkeypatch.setenv(key, "invalid")
+    actual = child_environment(tmp_path, tmp_path.parent)
+    assert actual["WALLE_MAX_TOKENS"] == "2048"
+    assert actual["WALLE_CASE_DIR"] == str(tmp_path / "testdata/walle_validator_cases/validator_cases")
+    assert actual["ENABLE_THINKING_EFFORT"] == "true" and actual["WALLE_SELECTION"] == "all"
+    assert actual["KVV_TOKEN_PARAM"] == "max_tokens"
+    assert "PYTEST_ADDOPTS" not in actual and "KIMI_API_KEY" not in actual
+    assert Path(actual["TOOL_JSON_REPORT"]).parent == tmp_path.parent
+
+
+def test_node_substitution_before_launch_blocks_pytest_execution(tmp_path, monkeypatch, pinned_params):
+    root = checkout(tmp_path, "tests/params")
+    monkeypatch.setattr("novita_self_test.suite.collect_breakdown",
+                        lambda *a: {"collected": 19, "offline": 0, "endpoint": 19, "node_sha256": "0"*64})
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("unexpected launch"))
+    r = run_suite("params", checkout=root, service=service(), execute=True)
+    assert not r["executed"] and r["status"] == "blocked"
+
+
+def test_native_counts_survive_transport_failure(tmp_path, monkeypatch, pinned_params):
+    from novita_self_test.item_rollup import item_verdict
+    monkeypatch.setattr("novita_self_test.suite.observations", lambda _: {
+        "statuses": {"500": 1}, "service_faults": 1, "versions": {"pytest": "test"}, "observed": True})
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 0, b"19 passed in 2s", b""))
+    r = run_suite("params", checkout=checkout(tmp_path, "tests/params"), service=service(), execute=True)
+    assert r["match"] and r["pytest_status"] == "passed" and r["status"] == "incomplete"
+    assert item_verdict(_item(method="KVV:params"), {}, set(), {"params": r})["verdict"] == "blocked"
+    validate_contract(r, "official-suite.schema.json")
+
+
+def test_two_k3_recipes_have_separate_identity(tmp_path):
+    path = checkout(tmp_path, "tests/k3_features")
+    serial = run_suite("k3-features", checkout=path, service=service())
+    parallel = run_suite("k3-features", checkout=path, service=service(), k3_workers=5)
+    assert "-n" not in serial["command"]
+    assert parallel["command"][-4:] == ["-n", "5", "-ra", "-v"]
+    assert serial["provenance"]["invocation_sha256"] != parallel["provenance"]["invocation_sha256"]
+    with pytest.raises(ConfigError):
+        run_suite("k3-features", checkout=path, service=service(), k3_workers=5, focus="thinking")
+
+
+def test_full_parameter_matrix_and_strict_rejections(tmp_path, monkeypatch, pinned_params):
+    from novita_self_test import suite
+    matrix = suite.parameter_matrix()
+    assert len(matrix) == 31 and matrix.count(["disabled.temperature=0.6", 200]) == 3
+    assert ["enabled.temperature=0", 200] in matrix and ["enabled.temperature=0.6", 200] in matrix
+    assert ["tool_name_length=128", 200] in matrix
+    for mode in ("enabled", "disabled"):
+        for label in ("temperature=-0.1", "temperature=2", "temperature=1.1",
+                      "top_p=0.8", "n=2", "frequency_penalty=0.5", "presence_penalty=0.5"):
+            assert [mode + "." + label, 400] in matrix
+    matrix[matrix.index(["enabled.n=2", 400])][1] = 422
+    monkeypatch.setattr(suite, "observations", lambda _: {
+        "statuses": {"200": 17, "400": 13, "422": 1}, "parameters": matrix, "observed": True,
+        "service_faults": 0, "versions": {"pytest": "test"}})
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 0, b"19 passed in 1s", b""))
+    r = run_suite("params", checkout=checkout(tmp_path, "tests/params"), service=service(), execute=True)
+    assert r["match"] and r["pytest_status"] == "passed" and r["status"] == "incomplete"
+    assert [p["code"] for p in r["problems"]] == ["official_suite_params_incomplete"]
+
+
+def test_relay_rechecks_population_parameters_and_status_counts(tmp_path, monkeypatch, pinned_params):
+    from copy import deepcopy
+    from novita_self_test import suite
+    from novita_self_test.config import workspace_root
+    profile = suite.load_profile("kimi-k31-pro")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 0, b"19 passed in 1s", b""))
+    r = run_suite("params", checkout=checkout(tmp_path, "tests/params"), service=service(), execute=True)
+    suite.verify_suite_binding(r, service(), profile, workspace_root())
+    for field, key, new in [("environment", "WALLE_MAX_TOKENS", "128"),
+                            ("inputs", "lock_sha256", "0"*64),
+                            ("collection", "nodes", 18),
+                            ("breakdown", "node_sha256", "0"*64),
+                            ("http", "service_faults", 1),
+                            ("http", "parameters", []),
+                            ("http", "statuses", {"200": 31}),
+                            ("counts", "passed", 20)]:
+        changed = deepcopy(r)
+        changed[field][key] = new
+        with pytest.raises(ConfigError) as caught:
+            suite.verify_suite_binding(changed, service(), profile, workspace_root())
+        assert caught.value.code == "official_suite_report_invalid"

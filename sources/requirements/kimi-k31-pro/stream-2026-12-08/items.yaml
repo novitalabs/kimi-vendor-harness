@@ -15,6 +15,7 @@ items:
   entry: wire
   coverage: wired
   stage: usage
+  assertions: [stream_usage_summary_missing, stream_usage_order_invalid, stream_usage_duplicate]
   witnesses:
   - 共享-usage-02
 - id: 工程验收15
@@ -25,6 +26,7 @@ items:
   entry: wire
   coverage: wired
   stage: usage
+  assertions: [stream_usage_invalid, usage_value_invalid, usage_total_mismatch]
   witnesses:
   - 共享-usage-02
   - 工程验收15-01
@@ -36,6 +38,7 @@ items:
   entry: wire
   coverage: wired
   stage: tool
+  assertions: [stream_tool_continuation_invalid, stream_tool_id_changed, stream_tool_name_changed]
   witnesses:
   - 共享-assemble-05
 - id: 工程验收17
@@ -46,9 +49,9 @@ items:
   entry: wire
   coverage: wired
   stage: usage
+  assertions: [stream_finish_usage_missing]
   witnesses:
   - 共享-usage-02
-  - 共享-usage-03
 - id: 工程验收18
   source: P0.5 include_internal_content + internal_content.token_ids / logprobs
   requirement: 启用后每个携带 content / reasoning_content / tool_calls 增量的帧在 choice 级携带 internal_content（与 delta 平级）；不得以 4xx 拒绝该选项。
@@ -67,6 +70,7 @@ items:
   entry: wire
   coverage: wired
   stage: assemble
+  assertions: [stream_content_type_invalid, stream_data_after_done, stream_done_before_finish, stream_done_missing, stream_empty]
   witnesses:
   - 共享-assemble-04
   - 共享-assemble-02
@@ -78,6 +82,7 @@ items:
   entry: wire
   coverage: wired
   stage: assemble
+  assertions: [envelope_field_invalid, envelope_object_invalid]
   witnesses:
   - 共享-assemble-04
   - 共享-assemble-02
@@ -89,6 +94,7 @@ items:
   entry: wire
   coverage: wired
   stage: assemble
+  assertions: [choice_index_invalid, stream_choice_count_invalid, stream_finish_field_missing]
   witnesses:
   - 共享-assemble-04
   - 共享-assemble-05
@@ -100,6 +106,7 @@ items:
   entry: wire
   coverage: wired
   stage: assemble
+  assertions: [stream_role_missing]
   witnesses:
   - 共享-assemble-04
   - 共享-assemble-03
@@ -111,6 +118,7 @@ items:
   entry: wire
   coverage: wired
   stage: assemble
+  assertions: [stream_channel_keys_overlap, stream_channels_overlap]
   witnesses:
   - 共享-assemble-01
   - 共享-assemble-04
@@ -122,6 +130,7 @@ items:
   entry: wire
   coverage: wired
   stage: assemble
+  assertions: [utf8_replacement_char, response_utf8_invalid]
   witnesses:
   - 共享-assemble-04
 - id: 工程验收25
@@ -132,6 +141,7 @@ items:
   entry: wire
   coverage: wired
   stage: sample
+  assertions: [stream_channel_keys_overlap, stream_channels_overlap]
   witnesses:
   - 工程验收25-01
   - 共享-assemble-01
@@ -144,6 +154,7 @@ items:
   entry: wire
   coverage: wired
   stage: tool
+  assertions: [stream_tool_header_invalid, stream_first_arguments_invalid, stream_tool_index_invalid]
   witnesses:
   - 共享-assemble-05
   - 共享-assemble-03
@@ -155,6 +166,7 @@ items:
   entry: wire
   coverage: wired
   stage: tool
+  assertions: [stream_tool_index_invalid, stream_arguments_type_invalid, stream_tool_id_changed, stream_tool_name_changed]
   witnesses:
   - 共享-tool-01
   - 共享-assemble-05
@@ -170,6 +182,7 @@ items:
   entry: wire
   coverage: wired
   stage: assemble
+  assertions: [finish_reason_invalid, stream_finish_reason_empty, finish_reason_mismatch]
   witnesses:
   - 共享-assemble-04
   - 共享-assemble-05
@@ -183,7 +196,15 @@ items:
   stage: validate
   witnesses:
   - 共享-validate-02
-  notes: 本仓库采用文档明确允许的 vendor 拒绝兜底路径：n>1 → HTTP 400。
+  - 工程验收29-01
+  conflicts:
+  - case: 共享-validate-02
+    steps: [0]
+    field: n
+    document: P0.16 允许完整返回两路候选，也允许校验时明确拒绝 n=2。
+    reference: KVV:params
+    alternative: 参数套件将 n=2 作为负例，拒绝状态另行核实。
+  notes: 两种模式均需完整返回全部候选或明确以 n 字段校验拒绝。流式路径还要求汇总帧晚于所有候选结束。
 - id: 工程验收30
   source: P0.17 进流前错误
   requirement: 进流前的鉴权/校验错误必须返回非 200 状态码与 application/json 的 error 对象，Content-Type 不能是 text/event-stream。
@@ -214,7 +235,7 @@ items:
   source: P1.1 stop 序列范围
   requirement: stop 序列只截断 delta.content，不影响 reasoning_content / tool_calls；停止序列本身不应出现在最终输出里。
   group: feature
-  mandatory: false
+  mandatory: true
   entry: wire
   coverage: wired
   stage: sample
@@ -224,10 +245,11 @@ items:
   source: P1.2 [DONE] 收尾
   requirement: '正常结束时应当发 data: [DONE]；致命错误允许省略。'
   group: feature
-  mandatory: false
+  mandatory: true
   entry: wire
   coverage: wired
   stage: assemble
+  assertions: [stream_data_after_done, stream_done_before_finish, stream_done_missing]
   witnesses:
   - 共享-assemble-04
   - 共享-assemble-05
@@ -235,10 +257,11 @@ items:
   source: P1.3 顶层字段跨帧恒等
   requirement: 同一次 completion 内所有帧的 id / object / created / model 值完全相同。
   group: feature
-  mandatory: false
+  mandatory: true
   entry: wire
   coverage: wired
   stage: assemble
+  assertions: [stream_envelope_changed]
   witnesses:
   - 共享-assemble-04
   - 共享-assemble-02
@@ -246,37 +269,40 @@ items:
   source: P1.4 created 类型
   requirement: created 必须是整数（Unix 秒，不是毫秒、不是字符串）。
   group: feature
-  mandatory: false
+  mandatory: true
   entry: wire
   coverage: wired
   stage: assemble
+  assertions: [envelope_created_invalid]
   witnesses:
   - 共享-assemble-04
 - id: 工程验收36
   source: P1.5 首帧 delta.content 键必现且不得包含 tool_calls
   requirement: 首帧 delta.content 键必须出现，值为 "" 或 null；首帧不得包含 tool_calls。
   group: feature
-  mandatory: false
+  mandatory: true
   entry: wire
   coverage: wired
   stage: assemble
+  assertions: [stream_first_content, stream_first_tool_calls]
   witnesses:
   - 共享-assemble-03
 - id: 工程验收37
   source: P1.6 role 仅首帧出现
   requirement: 后续增量帧与结束帧的 delta 中不得再出现 role 键。
   group: feature
-  mandatory: false
+  mandatory: true
   entry: wire
   coverage: wired
   stage: assemble
+  assertions: [stream_role_repeated]
   witnesses:
   - 共享-assemble-04
 - id: 工程验收38
   source: P1.7 thinking 结束边界帧
   requirement: 思考结束、正文开始之间必须发一个独立的 delta.reasoning_content="" 边界帧。
   group: feature
-  mandatory: false
+  mandatory: true
   entry: wire
   coverage: wired
   stage: sample
@@ -286,30 +312,33 @@ items:
   source: P1.8 function.arguments 键始终出现
   requirement: 工具调用首块与所有续块，function.arguments 键都必须出现（值可为 ""），不得省略。
   group: feature
-  mandatory: false
+  mandatory: true
   entry: wire
   coverage: wired
   stage: tool
+  assertions: [stream_arguments_type_invalid]
   witnesses:
   - 共享-assemble-05
 - id: 工程验收40
   source: P1.9 工具调用 index 聚簇
   requirement: 同一候选内同一 tool_calls[].index 的所有块聚集出现，不与其他 index 的块交错。
   group: feature
-  mandatory: false
+  mandatory: true
   entry: wire
   coverage: wired
   stage: tool
+  assertions: [stream_tool_index_order]
   witnesses:
   - 共享-tool-01
 - id: 工程验收41
   source: P1.10 结束帧 delta == {}
   requirement: 结束帧的 delta 必须是空对象 {}，不得含任何键。
   group: feature
-  mandatory: false
+  mandatory: true
   entry: wire
   coverage: wired
   stage: assemble
+  assertions: [stream_finish_delta_invalid]
   witnesses:
   - 共享-assemble-04
   - 共享-assemble-05
@@ -317,27 +346,29 @@ items:
   source: P1.11 每个 index 的 finish_reason 仅一次
   requirement: 同一候选的 finish_reason 在整条流中只能出现一次。
   group: feature
-  mandatory: false
+  mandatory: true
   entry: wire
   coverage: wired
   stage: assemble
+  assertions: [stream_finish_count_invalid, stream_data_after_finish]
   witnesses:
   - 共享-assemble-04
 - id: 工程验收43
   source: P1.12 内容 / 结束分帧
   requirement: 不得在同一帧里同时携带 delta 增量与非空 finish_reason。
   group: feature
-  mandatory: false
+  mandatory: true
   entry: wire
   coverage: wired
   stage: assemble
+  assertions: [stream_finish_delta_invalid]
   witnesses:
   - 共享-assemble-04
 - id: 工程验收44
   source: P1.13 扩展 finish_reason
   requirement: unexpected_state / malformed_byte_sequence / engine_overloaded / server_interrupted / repeat / unknown 六个扩展值是合法结束原因。
   group: feature
-  mandatory: false
+  mandatory: true
   entry: wire
   coverage: gap
   stage: assemble
@@ -346,47 +377,57 @@ items:
   source: P1.14 汇总帧字段恒等
   requirement: include_usage=true 时的汇总帧 id / object / created / model 与流内其他帧一致。
   group: feature
-  mandatory: false
+  mandatory: true
   entry: wire
   coverage: wired
   stage: usage
+  assertions: [stream_envelope_changed]
   witnesses:
   - 共享-assemble-04
 - id: 工程验收46
   source: P1.15 中间帧 usage 为 null
   requirement: 非结束帧 / 非汇总帧的 choices[0].usage 必须为 null 或缺失，顶层 usage 也必须为 null。
   group: feature
-  mandatory: false
+  mandatory: true
   entry: wire
   coverage: wired
   stage: usage
+  assertions: [stream_usage_position]
   witnesses:
   - 共享-usage-02
 - id: 工程验收47
   source: P1.16 流式中不发只含 error 的 SSE 帧
   requirement: '流式进行中的异常只能通过 finish_reason 表达，不得发 data: {"error": {...}} 帧。'
   group: feature
-  mandatory: false
+  mandatory: true
   entry: wire
   coverage: wired
   stage: assemble
+  assertions: [stream_error_frame]
   witnesses:
   - 共享-assemble-02
 - id: 工程验收48
   source: P1.17 logprobs 输出结构
   requirement: 请求 logprobs=true 时，含实质内容的帧与结束帧携带 choices[0].logprobs，每项含 token / logprob / bytes / top_logprobs；仅含 role 的首帧不得携带。
   group: feature
-  mandatory: false
+  mandatory: true
   entry: wire
   coverage: wired
   stage: sample
   witnesses:
   - 工程验收48-01
+  conflicts:
+  - case: 工程验收48-01
+    steps: [0]
+    field: logprob
+    document: P1.17 要求键存在，允许值为 null。
+    reference: P1.17 Python self-test
+    alternative: 参考脚本通过 get 读取，会合并缺键与显式 null。
 - id: 工程验收49
   source: P1.18 tool arguments 增量流式下发
   requirement: arguments 必须以多个增量帧流式下发，不得缓冲倒出；嵌套对象中的长字符串同样必须分帧。
   group: feature
-  mandatory: false
+  mandatory: true
   entry: wire
   coverage: wired
   stage: tool
@@ -396,7 +437,7 @@ items:
   source: P1.19 工具调用后不得发送独立 content 帧
   requirement: 一旦出现任一 tool_calls 增量，在其后、结束帧之前不得再发送独立的 delta.content 帧，文本为空或非空均不允许。
   group: feature
-  mandatory: false
+  mandatory: true
   entry: wire
   coverage: wired
   stage: assemble
@@ -406,7 +447,7 @@ items:
   source: P1.20 支持 HTTP/2 与 gzip 压缩请求
   requirement: 'vendor 必须能通过 HTTP/2 接收 Content-Encoding: gzip 的 Chat Completions 请求；连接必须实际协商为 HTTP/2，返回 HTTP/1.1 视为不支持。'
   group: feature
-  mandatory: false
+  mandatory: true
   entry: wire
   coverage: wired
   stage: validate
@@ -421,6 +462,7 @@ items:
   entry: wire
   coverage: wired
   stage: assemble
+  assertions: [stream_id_format_invalid]
   witnesses:
   - 共享-assemble-02
 - id: 工程验收53
@@ -431,6 +473,7 @@ items:
   entry: wire
   coverage: wired
   stage: tool
+  assertions: [stream_tool_id_reused, stream_tool_id_suffix]
   witnesses:
   - 共享-tool-01
 - id: 工程验收54
@@ -441,5 +484,6 @@ items:
   entry: wire
   coverage: wired
   stage: usage
+  assertions: [stream_usage_summary_unrequested]
   witnesses:
   - 共享-usage-03

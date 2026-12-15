@@ -8,6 +8,12 @@
     "touched": {"$ref":"#/$defs/scope"},
     "registry": {"$ref":"#/$defs/scope"},
     "uncovered": {"$ref":"#/$defs/ids"},
+    "source_conflicts": {"type": "array", "items": {
+      "type": "object", "additionalProperties": false, "required": ["item", "rule", "ordinals"],
+      "properties": {"item": {"type": "string"},
+                     "rule": {"$ref": "requirement-items.schema.json#/$defs/item/properties/conflicts/items"},
+                     "ordinals": {"type": "array", "items": {"type": "integer", "minimum": 1}}}
+    }},
     "problems": {"type":"array","items":{
       "type":"object", "additionalProperties":false,"required":["code","units"],
       "properties":{

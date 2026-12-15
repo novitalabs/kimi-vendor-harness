@@ -460,6 +460,9 @@
               "null"
             ]
           },
+          "conflicts": {"$ref": "requirement-items.schema.json#/$defs/item/properties/conflicts"},
+          "aggregate_of": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+          "other_assertions": {"type": "object", "additionalProperties": {"type": "array", "uniqueItems": true, "items": {"type": "string"}}},
           "witnesses": {
             "type": "array",
             "items": {

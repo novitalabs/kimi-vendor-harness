@@ -24,6 +24,22 @@
           "official_result": {"type": ["string", "null"]},
           "method": {"type": ["string", "null"]},
           "revision": {"type": "string"},
+          "baseline": {"enum": ["regression", "certification"]},
+          "baseline_state": {"enum": ["regression", "candidate", "confirmed"]},
+          "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+          "benchmark": {
+            "type": "object", "additionalProperties": false,
+            "required": ["task", "effort", "sheet_max_tokens", "kvv_max_tokens", "parameter_source", "dataset", "scorer", "conflicts"],
+            "properties": {
+              "task": {"enum": ["ocrbench", "mmmu", "kimi_toolcall", "beam"]},
+              "effort": {"enum": ["high", "max"]},
+              "parameter_source": {"enum": ["kvv", "sheet"]},
+              "sheet_max_tokens": {"type": ["integer", "null"]},
+              "kvv_max_tokens": {"type": "integer"},
+              "dataset": {"type": "string"}, "scorer": {"type": "string"},
+              "conflicts": {"type": "array", "items": {"type": "string"}}
+            }
+          },
           "command": {"type": ["string", "null"]}
         }
       }

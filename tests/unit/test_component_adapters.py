@@ -177,9 +177,11 @@ def test_entry_prints_a_command_without_the_credential():
     validate_contract(output, "item-entry.schema.json")
     assert output["executed"] is False and output["scored"] is False
     assert output["endpoint_requests"] == 0
-    assert "ENTRY_TEST_KEY" in output["env"]["KIMI_VENDOR_API_KEY"]
+    assert "ENTRY_TEST_KEY" in output["env"]["KIMI_API_KEY"]
     rendered = json.dumps(output) + text
-    assert "accuracy-launch.sh" in rendered
+    assert "accuracy-launch.sh" not in rendered
+    assert "eval.py kimi_toolcall" in text
+    assert "--epochs 5" in text and "--max-tokens 32768" in text
     if secret := __import__("os").environ.get("ENTRY_TEST_KEY"):
         assert secret not in rendered
 
@@ -195,3 +197,43 @@ def test_a_wire_item_has_no_external_entry():
     with pytest.raises(ConfigError) as exc:
         render_entry("kimi-k31-pro", ["item:工程验收24"], None, root=ROOT)
     assert exc.value.code == "item_not_external"
+
+@pytest.mark.parametrize("name,task,cap", [
+    ("ocrbench", "ocrbench", 16384), ("mmmu-pro", "mmmu", 98304), ("toolcall", "kimi_toolcall", 32768)])
+@pytest.mark.parametrize("effort", ["high", "max"])
+def test_benchmarks_are_explicit_previews(name, task, cap, effort):
+    selections = [f"item:精度验收-{name}_thinking_effort-{effort}"]
+    for source in ("kvv", "sheet"):
+        out, cmd = render_entry("kimi-k31-pro", selections, access(think_mode="kimi"), root=ROOT,
+                                parameter_source=source)
+        validate_contract(out, "item-entry.schema.json")
+        row = out["items"][0]
+        assert row["benchmark"]["task"] == task and row["benchmark"]["effort"] == effort
+        assert row["commit"] in cmd and "--api-key" not in cmd
+        assert f"--max-tokens {65536 if task == 'mmmu' and source == 'sheet' else cap}" in cmd
+        assert f"--thinking-effort {effort} --stream" in cmd
+        assert "--temperature 1.0 --top-p 0.95 --max-connections 50" in cmd
+        assert ("--dataset" in cmd) == (name == "toolcall")
+        assert row["benchmark"]["conflicts"] == (["max_tokens"] if task == "mmmu" else [])
+
+
+def test_beam_preview_requires_separate_judge_and_reports_unrepresentable_sheet():
+    selector = ["item:精度验收-beam-1m"]
+    out, cmd = render_entry("kimi-k31-pro", selector, access(think_mode="kimi"), root=ROOT)
+    validate_contract(out, "item-entry.schema.json")
+    assert out["status"] == "ready" and not out["executed"]
+    assert "beam_generate.py" in cmd and "beam_judge.py" in cmd and "--plain-text" in cmd
+    assert "--judge-api-key" not in cmd and "--judge-model kimi-k2.6" in cmd
+    assert "--max-tokens 65536" in cmd and "--thinking-json" not in cmd
+    out, cmd = render_entry("kimi-k31-pro", selector, access(), root=ROOT, parameter_source="sheet")
+    validate_contract(out, "item-entry.schema.json")
+    assert out["status"] == "blocked" and not cmd and out["items"][0]["command"] is None
+
+
+def test_external_suite_previews_pin_candidate_and_unmapped_tasks_stay_external():
+    out, cmd = render_entry("kimi-k31-pro", None, access(think_mode="kimi"), root=ROOT, baseline="certification")
+    validate_contract(out, "item-entry.schema.json")
+    assert len(out["items"]) == 14 and out["endpoint_requests"] == 0
+    assert cmd.count("--baseline certification") == 4
+    assert sum(bool(x["command"]) for x in out["items"]) == 11
+    assert all("run_smoke_vendor" not in (row["command"] or "") for row in out["items"])

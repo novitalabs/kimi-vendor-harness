@@ -13,6 +13,7 @@ from .contracts import SCHEMA_VERSION, error_result, exit_code, issue, json_text
 from .parser_conformance import run_adapter, validate_vectors
 from .execution_plan import check_output_budget, create_plan, load_plan, verify_plan
 from .renderer_conformance import run as run_renderer
+from .kvv_policy import BASELINES
 from .suite import (DEFAULT_TIMEOUT as DEFAULT_SUITE_TIMEOUT, load_suite_report,
                     run_suite, suite_rows)
 from .component import describe as describe_components, run as run_component
@@ -92,6 +93,8 @@ def parser() -> argparse.ArgumentParser:
     verify.add_argument("--observations", type=Path, help="independent model-input measurements from the same request traces")
     items_entry = items_sub.add_parser("entry", help="print an external suite's entry point; never runs it")
     items_entry.add_argument("--model")
+    items_entry.add_argument("--baseline", choices=BASELINES, default="regression")
+    items_entry.add_argument("--parameter-source", choices=["kvv", "sheet"], default="kvv")
     items_entry.add_argument("--item", action="append", required=True, help="item id (repeatable)")
     items_entry.add_argument("--service-access", type=Path)
 
@@ -99,8 +102,14 @@ def parser() -> argparse.ArgumentParser:
     suite_sub = suite.add_subparsers(dest="suite_command", required=True)
     suite_list = suite_sub.add_parser("list", help="list the official suites and their official counts")
     suite_list.add_argument("--model", default=DEFAULT_MODEL)
+    suite_list.add_argument("--baseline", choices=BASELINES, default="regression")
     suite_run = suite_sub.add_parser("run", help="invoke one official suite and compare its counts")
     suite_run.add_argument("--suite", required=True)
+    suite_run.add_argument("--baseline", choices=BASELINES, default="regression")
+    suite_run.add_argument("--collect-only", action="store_true", help="verify pinned pytest node IDs offline")
+    suite_run.add_argument("--k3-workers", type=int, choices=[1, 5], default=1,
+                           help="full K3 features only, README serial or run_eval.sh with five workers")
+    suite_run.add_argument("--focus", choices=["thinking"], help="run the upstream K3 effort file in isolation")
     suite_run.add_argument("--checkout", type=Path, required=True, help="vendor suite repository root")
     suite_run.add_argument("--service-access", type=Path, required=True)
     suite_run.add_argument("--python", default="python", help="interpreter inside the suite environment")
@@ -191,6 +200,7 @@ def _items_view(plan: dict) -> dict:
         rows.append({key: item[key] for key in
                      ("id", "revision", "group", "mandatory", "entry", "coverage", "stage", "source",
                       "requirement", "official_result", "method", "gap_reason", "witnesses", "selected_witnesses")})
+        rows[-1].update({key: item[key] for key in ("aggregate_of", "conflicts") if key in item})
     counts: dict[str, int] = {}
     for row in rows:
         counts[row["coverage"]] = counts.get(row["coverage"], 0) + 1
@@ -293,28 +303,30 @@ def main(argv: Sequence[str] | None = None) -> int:
             elif args.items_command == "entry":
                 service = ServiceAccess.load(args.service_access) if args.service_access else None
                 model = _selected_model(args.model, service)
-                output, text = render_entry(model, ["item:" + value for value in args.item], service)
+                output, _ = render_entry(model, ["item:" + value for value in args.item], service,
+                                         baseline=args.baseline, parameter_source=args.parameter_source)
                 validate_contract(output, "item-entry.schema.json")
-                text = text or json_text(output)
             else:
                 output = validate_requirements(args.model)
                 validate_contract(output, "requirement-lint.schema.json")
         elif args.command == "suite":
             if args.suite_command == "list":
                 output = {"schema_version": SCHEMA_VERSION, "kind": "official_suite_catalog", "status": "ready",
-                          "endpoint_requests": 0, "suites": suite_rows(args.model), "model": args.model,
+                          "endpoint_requests": 0, "suites": suite_rows(args.model, args.baseline), "model": args.model,
                           "warning": "Official suites run from their own checkout and own their traffic; "
                                      "this repository only reads their counts."}
                 validate_contract(output, "official-suite-catalog.schema.json")
             else:
                 service = ServiceAccess.load(args.service_access)
+                execution_started = args.execute
                 output = run_suite(args.suite, checkout=args.checkout, service=service,
                                    execute=args.execute, python=args.python,
                                    extra=args.extra, timeout=args.timeout,
-                                   endpoint_only=args.endpoint_only)
+                                   endpoint_only=args.endpoint_only, baseline=args.baseline,
+                                   collect_only=args.collect_only, focus=args.focus, k3_workers=args.k3_workers)
+                validate_contract(output, "official-suite.schema.json")
                 if args.out:
                     args.out.write_text(json_text(output), encoding="utf-8")
-                validate_contract(output, "official-suite.schema.json")
         elif args.command == "component":
             if args.component_command == "list":
                 output = {"schema_version": SCHEMA_VERSION, "kind": "component_catalog", "status": "ready",

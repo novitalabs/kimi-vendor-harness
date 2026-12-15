@@ -142,7 +142,7 @@ def test_every_case_answers_to_a_requirement_row(documents):
     """The atlas is complete: no case is orphaned from an official requirement."""
     cases = load_cases(ROOT)
     assert unmapped_cases(documents, cases) == []
-    assert len(cases) == 144
+    assert len(cases) == 145
 
 
 def test_unmapped_is_reported_as_data_not_a_lint_failure(documents):
@@ -184,12 +184,13 @@ def test_external_and_gap_rows_never_claim_a_pass(documents):
     assert verdict_for(documents, "工程验收44", [], [])["verdict"] == "not_run"
 
 
-def test_gate_counts_only_mandatory_wired_rows(documents):
+def test_gate_includes_mandatory_rows_without_cases(documents):
     rollup = item_summary(documents, [{"id": "共享-assemble-04"}],
                           [{"id": "共享-assemble-04", "status": "passed"}])
     gate = rollup["gate"]
     assert gate["required"] == sum(1 for document in documents for item in document["items"]
-                                   if item["mandatory"] and item["entry"] == "wire" and item["coverage"] != "gap")
+                                   if item["mandatory"] and item["entry"] == "wire")
+    assert {"工程验收5", "工程验收6", "工程验收44"} <= set(gate["gaps"])
     assert "精度验收-toolcall_thinking_effort-max" in gate["external"]
     assert gate["failures"] == []
 
@@ -222,3 +223,65 @@ def test_error_codes_come_from_witness_problems_and_are_distinct(documents):
               "problems": [{"code": c} for c in ["http_status_mismatch", "response_invalid"]]}] * 2
     row = verdict_for(documents, "工程验收1", units, ["工程验收1-01"])
     assert row["codes"] == ["http_status_mismatch", "response_invalid"]
+
+def test_p0_p1_gate_uses_all_leaf_witnesses_including_gaps(documents):
+    rows = {r["id"]: r for doc in documents for r in doc["items"]}
+    required = [r for r in rows.values() if r["source"].startswith(("P0.", "P1."))]
+    assert len(required) == 38 and all(r["mandatory"] for r in required)
+    assert all(not r["mandatory"] for r in rows.values() if r["source"].startswith("P2."))
+    parent = rows["工程验收8"]
+    assert set(parent["aggregate_of"]) == {r["id"] for r in required}
+    assert set(parent["witnesses"]) == {w for r in required for w in r.get("witnesses", [])}
+    selected = parent["witnesses"]
+    assert len(set(selected)) == len(selected)
+    results = [{"id": key, "status": "passed"} for key in selected]
+    assert verdict_for(documents, parent["id"], results, selected)["verdict"] == "partial"
+    for key in ("工程验收48-01", "工程验收51-01"):
+        row = next(r for r in results if r["id"] == key)
+        row["status"] = "failed"
+        assert verdict_for(documents, parent["id"], results, selected)["verdict"] == "failed"
+        row["status"] = "passed"
+
+
+def test_shared_optional_id_failure_preserves_independent_assertions(documents):
+    from novita_self_test.reporting import summarize
+    from novita_self_test.target_contract import gate_summary
+    case = {"id": "共享-assemble-02", "steps": [{}], "modes": ["stream"]}
+    result = {"id": case["id"], "status": "failed", "problems": [{"code": "stream_id_format_invalid"}]}
+    roll = item_summary(documents, [case], [result])
+    rows = {r["id"]: r for r in roll["items"]}
+    assert rows["工程验收52"]["verdict"] == "failed" and rows["工程验收47"]["verdict"] == "passed"
+    assert rows["工程验收8"]["verdict"] == "partial"
+    assert not roll["gate"]["failures"] and roll["gate"]["status"] == "incomplete"
+    assert gate_summary([case], [result], 1, roll["items"])["status"] == "passed"
+    diag = summarize(roll["items"], [result], None, None)
+    assert diag["problems"][0]["units"][0]["items"] == ["工程验收52"]
+    assert result["status"] == "failed"  # the raw wire verdict never changes
+    result["problems"].append({"code": "response_invalid", "actual": {"code": "stream_envelope_changed"}})
+    roll = item_summary(documents, [case], [result])
+    assert set(roll["gate"]["failures"]) == {"工程验收8", "工程验收34"}
+    assert gate_summary([case], [result], 1, roll["items"])["status"] == "failed"
+    result["problems"][-1] = {"code": "output_truncated"}
+    assert verdict_for(documents, "工程验收47", [result], [case["id"]])["verdict"] == "blocked"
+    result["problems"][-1] = {"code": "unclassified"}
+    assert verdict_for(documents, "工程验收47", [result], [case["id"]])["verdict"] == "failed"
+
+
+def test_claimed_assertions_belong_to_the_failure_registry(documents):
+    codes = {r["code"] for r in yaml.safe_load((ROOT / "knowledge/failures.yaml").read_text())["codes"]}
+    for doc in documents:
+        for item in doc["items"]:
+            assert set(item.get("assertions", [])) <= codes
+
+
+def test_conflicts_are_visible_at_the_affected_steps_only(documents):
+    from novita_self_test.reporting import summarize, summary_lines
+    results = [{"id": "工程验收1-01", "step": step, "status": "failed" if step < 2 else "passed",
+                "problems": [{"code": "http_status_mismatch"}] if step < 2 else []} for step in range(3)]
+    rollup = item_summary(documents, [{"id": "工程验收1-01"}], results)
+    summary = summarize(rollup["items"], results, None, None)
+    assert len(summary["source_conflicts"]) == 1
+    dispute = summary["source_conflicts"][0]
+    assert dispute["ordinals"] == [1, 2] and dispute["rule"]["reference"] == "KVV:params"
+    assert "工程验收1" in rollup["gate"]["failures"]
+    assert "KVV:params" in "\n".join(summary_lines(summary))

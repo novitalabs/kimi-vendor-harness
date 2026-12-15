@@ -102,7 +102,7 @@ def test_catalog_and_registry_belong_to_selected_contract(checkout):
     assert [r["id"] for r in plan["items"]] == ["text.reply"]
     assert set(plan["inputs"]) >= {"sources/fixture.yaml", "eval/fixture/sample/cases.jsonl"}
     assert not any("kimi" in p for p in plan["inputs"])
-    assert len(load_cases(checkout, model=KIMI)) == 144
+    assert len(load_cases(checkout, model=KIMI)) == 145
     assert validate_report(OTHER, root=checkout)["unmapped_cases"] == []
     assert validate_report(KIMI, root=checkout)["status"] == "passed"
     assert lint_cases(model=OTHER, root=checkout)["status"] == "passed"

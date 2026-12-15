@@ -25,12 +25,39 @@ def case_status(rows: list[dict]) -> str:
                 "passed")
 
 
+def assertion_code(problem: dict) -> str:
+    actual = problem.get("actual")
+    if problem["code"] in {"response_invalid", "response_incomplete"} and isinstance(actual, dict):
+        return actual.get("code", problem["code"])
+    return problem["code"]
+
+
+def scoped_unit(item: dict, unit: dict) -> dict:
+    """A different row owns these specific checks. All other errors remain visible."""
+    ignored = item.get("other_assertions", {}).get(unit.get("id"))
+    problems = unit.get("problems", [])
+    if not ignored or not problems:
+        return unit
+    kept = [p for p in problems if assertion_code(p) not in ignored]
+    if len(kept) == len(problems):
+        return unit
+    status = unit["status"]
+    if status == "failed" and not unit.get("failure_class"):
+        if not kept:
+            status = "passed"
+        elif all(p["code"] in {"response_incomplete", "output_truncated", "generation_interrupted",
+                               "generation_filtered", "stream_scenario_unobserved",
+                               "rejection_cause_unconfirmed", "generation_cap_unconfirmed"} for p in kept):
+            status = "inconclusive"
+    return {**unit, "problems": kept, "status": status}
+
+
 def _witness_rows(item: dict, results_by_case: dict[str, list[dict]], selected: set[str]) -> list[dict]:
     rows = []
     for case_id in item.get("witnesses") or []:
         if case_id not in selected:
             continue
-        units = results_by_case.get(case_id, [])
+        units = [scoped_unit(item, u) for u in results_by_case.get(case_id, [])]
         rows.append({"case": case_id, "status": case_status(units) if units else "not_run",
                      "units": dict(sorted(Counter(unit["status"] for unit in units).items()))})
     return rows
@@ -55,17 +82,26 @@ def _suite_verdict(item: dict, suite_results: dict[str, dict]) -> dict[str, Any]
                "comparable": report.get("comparable"), "match": report.get("match"),
                "mode": report.get("mode")}
     proof = report.get("provenance") or {}
+    for key in ("baseline", "baseline_state", "baseline_match", "pytest_status", "focus", "http"):
+        if key in report:
+            summary[key] = report[key]
     summary["invocation_sha256"] = proof.get("invocation_sha256")
     summary["identity_verified"] = proof.get("verified", False)
     if not report.get("executed") or "official_suite_lfs_unfetched" in codes:
         return {"suite": summary, "verdict": "not_run", "reason": "the suite was resolved but not executed"}
     if not report.get("counts"):
         return {"suite": summary, "verdict": "blocked", "reason": "the suite returned no usable tally"}
+    if report.get("focus"):
+        return {"suite": summary, "verdict": "partial", "reason": "a focused file cannot replace a full suite"}
+    if "official_suite_http_unconfirmed" in codes:
+        return {"suite": summary, "verdict": "blocked", "reason": "service faults or missing HTTP evidence"}
     if report.get("mode") == "endpoint_only":
         return {"suite": summary, "verdict": "partial", "reason": "endpoint-only diagnostics omit the official run"}
     if "official_suite_failed" in codes:
         return {"suite": summary, "verdict": "failed",
                 "reason": f"the official suite reported failures: {report.get('counts')}"}
+    if "official_suite_params_incomplete" in codes:
+        return {"suite": summary, "verdict": "blocked", "reason": "Kimi parameter HTTP evidence differs from the matrix"}
     if "official_suite_count_mismatch" in codes:
         return {"suite": summary, "verdict": "failed", "reason": "the suite reported a different pass/skip tally"}
     if "official_suite_not_comparable" in codes:
@@ -74,8 +110,12 @@ def _suite_verdict(item: dict, suite_results: dict[str, dict]) -> dict[str, Any]
                           "so its tally is not comparable to the official result"}
     if "official_suite_identity_unverified" in codes:
         return {"suite": summary, "verdict": "partial", "reason": "counts match, but the run identity is unverified"}
+    if report.get("baseline_state") in {"candidate", "regression"}:
+        return {"suite": summary, "verdict": "partial",
+                "reason": "the vendor has not confirmed this revision as the certification baseline"}
     counts, expected = report["counts"], report.get("official") or {}
-    if (report.get("mode") == "official" and report.get("status") == "passed"
+    if (report.get("baseline") == "certification" and report.get("baseline_state") == "confirmed"
+            and report.get("mode") == "official" and report.get("status") == "passed"
             and proof.get("verified") is True and report.get("revision") == proof.get("expected_revision")
             and expected and report.get("collected") == sum(counts.values()) == sum(expected.values())
             and all(counts.get(k, 0) == v for k, v in expected.items())
@@ -94,13 +134,14 @@ def item_verdict(item: dict, results_by_case: dict[str, list[dict]], selected: s
     witnesses = _witness_rows(item, results_by_case, selected)
     missing = [case_id for case_id in declared if case_id not in selected]
     codes = sorted({problem["code"] for row in witnesses for unit in results_by_case.get(row["case"], [])
-                    for problem in unit.get("problems", [])})
+                    for problem in scoped_unit(item, unit).get("problems", [])})
     base = {"id": item["id"], "group": item["group"], "mandatory": item["mandatory"],
             "entry": item["entry"], "coverage": item["coverage"],
             # The stage travels with the verdict so a reader who sees a failure
             # knows which pipeline page to open without going back to the YAML.
             "stage": item.get("stage"),
-            "witnesses": witnesses, "missing_witnesses": missing, "codes": codes}
+            "witnesses": witnesses, "missing_witnesses": missing, "codes": codes,
+            **{k: item[k] for k in ("aggregate_of", "other_assertions", "conflicts") if k in item}}
 
     if item["entry"] == "external":
         # The accuracy suites own their own verdict. This repository never
@@ -144,7 +185,7 @@ def item_summary(documents: list[dict], cases: list[dict], results: list[dict],
     items = [item_verdict(item, results_by_case, selected, suite_results)
              for document in documents for item in items_of(document)]
     mandatory = [row for row in items if row["mandatory"]]
-    wired_mandatory = [row for row in mandatory if row["entry"] == "wire" and row["coverage"] != "gap"]
+    wired_mandatory = [row for row in mandatory if row["entry"] == "wire"]
     failed = [row["id"] for row in wired_mandatory if row["verdict"] == "failed"]
     incomplete = [row["id"] for row in wired_mandatory if row["verdict"] not in {"passed", "failed"}]
     return {
@@ -159,7 +200,7 @@ def item_summary(documents: list[dict], cases: list[dict], results: list[dict],
             "official_suites": [{"id": row["id"], "verdict": row["verdict"]}
                                 for row in mandatory
                                 if row["entry"] == "external" and row["verdict"] != "external"],
-            "scope": "All mandatory wire rows with registered witnesses, including unselected rows. "
+            "scope": "All mandatory wire rows, including gaps and unselected rows. "
                      "External rows are judged by their own environment; when a vendor suite "
                      "report is supplied, its own result is relayed here and never re-derived.",
         },

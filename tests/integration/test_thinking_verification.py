@@ -268,7 +268,7 @@ def test_offline_gateway_projection_matches_reordered_attempts_and_preserves_wir
     assert reviewed["kind"] == "run_review" and reviewed["endpoint_requests"] == 0
     assert reviewed["wire_status"] == "observed" and reviewed["status"] == "incomplete"
     assert reviewed["thinking"]["missing_requests"] == 28
-    assert [len(reviewed["summary"][k]["mandatory"]) for k in ("requested", "touched", "registry")] == [9, 12, 36]
+    assert [len(reviewed["summary"][k]["mandatory"]) for k in ("requested", "touched", "registry")] == [10, 14, 55]
     gw = reviewed["gateway"]
     assert (gw["matched"], gw["upstream_traces"], gw["upstream_attempts"]) == (39, 38, 39)
     assert gw["requests"][0]["error_rewritten"]

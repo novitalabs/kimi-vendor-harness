@@ -54,7 +54,12 @@ def test_official_regression_even_when_wire_is_unchanged(local, tmp_path, monkey
     (tmp_path / "tests/params").mkdir(parents=True)
     monkeypatch.setattr(suite, "checkout_revision", lambda root: "28399351e21dfb5ed94d509c7fb1874b1fea7d20")
     monkeypatch.setattr(suite, "checkout_clean", lambda root: True)
-    monkeypatch.setattr(suite, "collect_breakdown", lambda *a, **kw: None)
+    manifest = suite.policy(suite.load_profile("kimi-k31-pro"), "regression")
+    monkeypatch.setattr(suite, "inputs", lambda _: {k: manifest[k] for k in ("dataset_sha256", "lock_sha256")})
+    monkeypatch.setattr(suite, "collect_breakdown", lambda *a: {
+        "collected": 19, "offline": 0, "endpoint": 19, "node_sha256": manifest["collections"]["params"]["sha256"]})
+    monkeypatch.setattr(suite, "observations", lambda _: {
+        "statuses": {"200": 17, "400": 14}, "service_faults": 0, "parameters": suite.parameter_matrix(), "observed": True, "versions": {"pytest": "test"}})
 
     def success(self, request, **kwargs):
         raw = {"model": "fixture", "id": "sample", "object": "chat.completion", "created": 1,
@@ -73,9 +78,13 @@ def test_official_regression_even_when_wire_is_unchanged(local, tmp_path, monkey
         r = cli(0, "run", "--execute", "--select", "共享-validate-01",
                 "--service-access", access, "--suite-report", path)
         assert r["official_suites"][0]["provenance"]["verified"]
+        review = cli(0, "report", "--run-dir", r["run_dir"])
+        assert review["gate_summary"] == r["gate_summary"]
+        assert review["official_suites"] == r["official_suites"]
+        assert review["official_suites"][0]["pytest_status"] == ("passed" if rc == 0 else "failed")
         reports.append(Path(r["run_dir"]) / "report.json")
     compared = cli(1, "compare", "--baseline", reports[0], "--candidate", reports[1])
     assert compared["candidate_status"] == "passed"
     assert compared["changes"][0]["transition"] == "unchanged"
-    assert compared["item_delta"] == [{"id": "精度验收-params", "before": "passed",
+    assert compared["item_delta"] == [{"id": "精度验收-params", "before": "partial",
                                         "after": "failed", "transition": "regressed"}]

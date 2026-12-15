@@ -596,3 +596,23 @@ def test_default_limit_is_partial_even_when_both_probes_succeed():
     rows = {w: [{"status": "passed"}] for w in item["witnesses"]}
     assert item["mandatory"]
     assert item_verdict(item, rows, set(rows))["verdict"] == "partial"
+
+
+def test_stream_multi_candidate_summary_after_both_finishes():
+    def part(index, delta, finish=None):
+        return {"choices": [{"index": index, "delta": delta, "finish_reason": finish}]}
+
+    step = next(c for c in load_cases() if c["id"] == "工程验收29-01")["steps"][0]
+    request = {**step["request"], "stream": True}
+    frames = [part(i, {"role": "assistant", "content": "OK"}) for i in (0, 1)]
+    frames += [part(i, {}, "stop") for i in (0, 1)]
+    summary = {"choices": [], "usage": {"prompt_tokens": 2, "completion_tokens": 2, "total_tokens": 4}}
+
+    def issues(events):
+        r = parse_reply(200, sse(events), stream=True, headers={"content-type":"text/event-stream"}, n=2)
+        return assert_reply(r, step["expect"], [], request=request)
+
+    assert not issues([*frames, summary])
+    assert issues([*frames[:-1], summary, frames[-1]])
+    assert issues(frames)
+    assert issues([frames[0], frames[2], summary])

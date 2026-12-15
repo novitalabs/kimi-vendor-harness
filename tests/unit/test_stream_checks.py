@@ -534,7 +534,10 @@ def test_usage_counter_types_are_checked_in_every_observed_position(steps, locat
     position = {"intermediate": frames[1]["choices"][0], "finish": frames[-2]["choices"][0], "summary": frames[-1]}[location]
     position["usage"] = usage()
     position["usage"]["prompt_tokens_details"]["cached_tokens"] = False
-    assert check(steps["共享-usage-02"][0], frames) == ("failed", {"stream_usage_invalid"})
+    codes = {"stream_usage_invalid"}
+    if location == "intermediate":
+        codes.add("stream_usage_position")
+    assert check(steps["共享-usage-02"][0], frames) == ("failed", codes)
 
 
 @pytest.mark.parametrize(("indices", "ids", "status", "codes"), [

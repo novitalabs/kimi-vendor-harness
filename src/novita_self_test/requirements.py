@@ -61,7 +61,33 @@ def load_documents(model: str, *, root: Path | None = None) -> list[dict[str, An
     """Load every registry listed in the model index, in declaration order."""
     root = (root or workspace_root()).resolve()
     index = load_index(model, root=root)
-    return [load_items(model, revision, root=root) for revision in index["documents"]]
+    documents = [load_items(model, revision, root=root) for revision in index["documents"]]
+    _bind_shared_checks(documents)
+    return documents
+
+
+def _bind_shared_checks(documents: list[dict]) -> None:
+    """Compile positive ownership into exclusions only where two rows share a case."""
+    items = {item["id"]: item for doc in documents for item in doc["items"]}
+    owners: dict[str, dict[str, set[str]]] = {}
+    for key, item in items.items():
+        for witness in item.get("witnesses", []):
+            for code in item.get("assertions", []):
+                owners.setdefault(witness, {}).setdefault(code, set()).add(key)
+    for key, item in items.items():
+        children = item.get("aggregate_of", [])
+        if children:
+            rows = [items.get(child, {}) for child in children]
+            if (item.get("witnesses") or item.get("assertions") or item["entry"] != "wire"
+                    or any(c.get("entry") != "wire" or c.get("aggregate_of") or not c["mandatory"] for c in rows)
+                    or item["coverage"] == "wired" and any(c["coverage"] != "wired" for c in rows)):
+                raise ConfigError("requirements_invalid", "aggregate requires distinct mandatory leaf wire rows")
+            item["witnesses"] = list(dict.fromkeys(w for c in rows for w in c.get("witnesses", [])))
+        scope = set(children or [key])
+        for witness in item.get("witnesses", []):
+            others = [code for code, ids in owners.get(witness, {}).items() if ids.isdisjoint(scope)]
+            if others:
+                item.setdefault("other_assertions", {})[witness] = sorted(others)
 
 
 def _read_registry(path: Path) -> dict[str, Any]:
@@ -118,6 +144,14 @@ def validate_bindings(registry: dict[str, Any], cases: list[dict], *, root: Path
             problems.append(_problem("requirements_invalid", "Kimi row id is outside the acceptance families",
                                      path=[*where, "id"]))
         method = item.get("method") or ""
+        if method == "KVV（Kimi-Vendor-Verifier）" and not item.get("benchmark"):
+            problems.append(_problem("requirements_invalid", "native benchmark requires an explicit job",
+                                     path=[*where, "benchmark"]))
+        if item.get("benchmark") and (item["entry"] != "external" or not binding["suites"]
+                                      or method != "KVV（Kimi-Vendor-Verifier）"
+                                      or (item["benchmark"]["task"] == "beam") != (item["benchmark"]["sheet_max_tokens"] is None)):
+            problems.append(_problem("requirements_invalid", "benchmark requires a vendor-owned external entry",
+                                     path=[*where, "benchmark"]))
         if method.startswith("KVV:") and method[4:] not in binding["suites"]:
             problems.append(_problem("requirements_invalid", "suite is not bound to this contract",
                                      path=[*where, "method"]))
@@ -129,6 +163,12 @@ def validate_bindings(registry: dict[str, Any], cases: list[dict], *, root: Path
             if case_id not in known_cases:
                 problems.append(_problem("requirements_invalid", "witness case does not exist",
                                          actual=case_id, path=[*where, "witnesses", offset]))
+        for conflict in item.get("conflicts", []):
+            name = conflict["case"]
+            if name not in witnesses or any(i >= len(known_cases.get(name, {}).get("steps", []))
+                                            for i in conflict["steps"]):
+                problems.append(_problem("requirements_invalid", "conflict must bind actual witness steps",
+                                         path=[*where, "conflicts"]))
         checked = set()
         for offset, rule in enumerate(item.get("model_checks", [])):
             case_id, step = rule["case"], rule.get("step", 0)
@@ -323,6 +363,7 @@ def items_for_plan(documents: list[dict[str, Any]], selected_case_ids: set[str])
                 "requirement": item["requirement"], "official_result": item.get("official_result"),
                 "method": item.get("method"), "gap_reason": item.get("gap_reason"),
                 "witnesses": witnesses, "selected_witnesses": selected,
+                **{key: item[key] for key in ("aggregate_of", "other_assertions", "conflicts") if key in item},
             })
     return rows
 

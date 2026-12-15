@@ -48,8 +48,14 @@
             "type": "string",
             "minLength": 1
           },
+          "baseline": {"enum": ["regression", "certification"]},
+          "state": {"enum": ["regression", "candidate", "confirmed"]},
+          "commit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+          "parameter_matrix": {"$ref": "official-suite.schema.json#/properties/parameter_matrix"},
+          "collection": {"$ref": "official-suite.schema.json#/properties/collection"},
+          "thinking": {"$ref": "official-suite.schema.json#/properties/collection"},
           "official": {
-            "type": "object",
+            "type": ["object", "null"],
             "minProperties": 1,
             "additionalProperties": {
               "type": "integer",
@@ -57,7 +63,7 @@
             }
           },
           "official_result": {
-            "type": "string",
+            "type": ["string", "null"],
             "minLength": 1
           },
           "title": {

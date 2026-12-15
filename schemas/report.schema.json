@@ -297,6 +297,9 @@
           "reason": {
             "type": "string"
           },
+          "conflicts": {"$ref": "requirement-items.schema.json#/$defs/item/properties/conflicts"},
+          "aggregate_of": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+          "other_assertions": {"type": "object", "additionalProperties": {"type": "array", "uniqueItems": true, "items": {"type": "string"}}},
           "witnesses": {
             "type": "array",
             "items": {
@@ -451,6 +454,17 @@
               "null"
             ]
           },
+          "k3_workers": {"$ref": "official-suite.schema.json#/properties/k3_workers"},
+          "parameter_matrix": {"$ref": "official-suite.schema.json#/properties/parameter_matrix"},
+          "baseline": {"$ref": "official-suite.schema.json#/properties/baseline"},
+          "baseline_state": {"$ref": "official-suite.schema.json#/properties/baseline_state"},
+          "baseline_match": {"$ref": "official-suite.schema.json#/properties/baseline_match"},
+          "pytest_status": {"$ref": "official-suite.schema.json#/properties/pytest_status"},
+          "focus": {"$ref": "official-suite.schema.json#/properties/focus"},
+          "http": {"$ref": "official-suite.schema.json#/properties/http"},
+          "collection": {"$ref": "official-suite.schema.json#/properties/collection"},
+          "inputs": {"$ref": "official-suite.schema.json#/properties/inputs"},
+          "environment": {"$ref": "official-suite.schema.json#/properties/environment"},
           "provenance": {"$ref": "official-suite.schema.json#/properties/provenance"},
           "breakdown": {
             "type": [

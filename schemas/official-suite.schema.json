@@ -31,6 +31,39 @@
     "note"
   ],
   "properties": {
+    "parameter_matrix": {
+      "type": "array", "items": {"type": "array", "minItems": 2, "maxItems": 2,
+        "prefixItems": [{"type": "string", "pattern": "^[a-z0-9_.=+-]+$"}, {"type": "integer", "minimum": 100, "maximum": 599}]}
+    },
+    "baseline": {"enum": ["regression", "certification"]},
+    "baseline_state": {"enum": ["regression", "candidate", "confirmed"]},
+    "k3_workers": {"enum": [1, 5]},
+    "focus": {"enum": ["thinking", null]},
+    "collection": {
+      "type": "object", "additionalProperties": false, "required": ["nodes", "skipped", "offline", "sha256"],
+      "properties": {
+        "nodes": {"type": "integer", "minimum": 1},
+        "skipped": {"type": "integer", "minimum": 0},
+        "offline": {"type": "integer", "minimum": 0},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "inputs": {"type": "object", "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$"}},
+    "environment": {"type": "object", "additionalProperties": {"type": "string"}},
+    "baseline_match": {"type": ["boolean", "null"]},
+    "pytest_status": {"enum": ["passed", "failed", null]},
+    "http": {
+      "type": ["object", "null"], "additionalProperties": false,
+      "required": ["statuses", "service_faults", "observed", "versions"],
+      "properties": {
+        "statuses": {"type": "object", "propertyNames": {"pattern": "^([1-5][0-9]{2}|transport)$"},
+                     "additionalProperties": {"type": "integer", "minimum": 0}},
+        "service_faults": {"type": "integer", "minimum": 0},
+        "observed": {"type": "boolean"},
+        "parameters": {"$ref": "#/properties/parameter_matrix"},
+        "versions": {"type": "object", "additionalProperties": {"type": "string"}}
+      }
+    },
     "provenance": {
       "type": "object", "additionalProperties": false,
       "required": ["expected_revision", "revision_verified", "working_tree_clean", "arguments_verified",
@@ -41,6 +74,7 @@
         "working_tree_clean": {"type": ["boolean","null"]},
         "arguments_verified": {"type": "boolean"},
         "dataset_verified": {"type": "boolean"},
+        "collection_verified": {"type": "boolean"},
         "target_verified": {"type": "boolean"},
         "verified": {"type": "boolean"},
         "invocation_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
@@ -77,7 +111,7 @@
       }
     },
     "official": {
-      "type": "object",
+      "type": ["object", "null"],
       "minProperties": 1,
       "additionalProperties": {
         "type": "integer",
@@ -85,7 +119,7 @@
       }
     },
     "official_result": {
-      "type": "string",
+      "type": ["string", "null"],
       "minLength": 1
     },
     "executed": {
@@ -118,7 +152,7 @@
       "type": "null"
     },
     "status": {
-      "enum": ["passed", "failed", "blocked", "incomplete"]
+      "enum": ["ready", "passed", "failed", "blocked", "incomplete"]
     },
     "problems": {
       "type": "array",
@@ -187,6 +221,7 @@
           "type": "integer",
           "minimum": 0
         },
+        "node_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         "offline": {
           "type": "integer",
           "minimum": 0

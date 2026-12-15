@@ -599,6 +599,15 @@ codes:
   - code: official_suite_not_comparable
     family: problem
     stage: authoring
+  - code: official_suite_params_incomplete
+    family: problem
+    stage: authoring
+  - code: official_suite_http_unconfirmed
+    family: problem
+    stage: authoring
+  - code: official_suite_baseline_mismatch
+    family: problem
+    stage: authoring
   - code: official_suite_identity_unverified
     family: problem
     stage: authoring

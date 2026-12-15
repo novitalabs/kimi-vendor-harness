@@ -8,7 +8,7 @@ from typing import NamedTuple
 
 from .case_catalog import iter_case_steps, read_request
 from .case_semantics import validate_step
-from .config import ConfigError, ServiceAccess
+from .config import ConfigError, ServiceAccess, canonical_hash
 from .protocols import KIMI, ChatProtocol, check_mode, resolve_protocol
 
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
@@ -51,10 +51,15 @@ def materialize_step(step: dict, case: dict, service: ServiceAccess, mode: str, 
         request[step.get("token_parameter") or token_field or token_parameter(protocol)] = case["max_output_tokens"]
     check_mode(protocol, service.think_mode)
     protocol.compile(request, step, service.think_mode)
-    request["stream"] = mode == "stream"
-    if request["stream"]:
+    if not step.get("omit_stream_parameter"):
+        request["stream"] = mode == "stream"
+    if mode == "stream":
         # An explicit object owns the wire options, including deliberate omission.
         request.setdefault("stream_options", {"include_usage": True})
+    if attachment := case.get("source", {}).get("attachment"):
+        digest = canonical_hash({k: v for k, v in request.items() if k != "model"})
+        if digest != attachment["body_sha256"]:
+            raise ConfigError("case_invalid", "compiled request differs from the reviewed attachment", path=[case["id"]])
     return request
 
 

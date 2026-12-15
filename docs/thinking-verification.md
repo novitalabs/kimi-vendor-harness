@@ -19,7 +19,7 @@ The group expands the profile's `thinking_items` in the same order as
 the explicit item union (0, 1, 3, 10, 11, 12, 25, 38, 58 and 59).
 At this revision one repetition costs 26 cases, 39 requests and at most 32,967
 output tokens. The `n=2` probe counts once for traffic and twice for its
-64-token completion cap. The ten rows include the optional P1.7 diagnostic and the
+64-token completion cap. The ten rows include the required P1.7 boundary check and the
 opt-in tool stream `共享-assemble-01`. The broad `tag:thinking` selection
 also costs 39 requests, but misses the tool-stream and multi-candidate cases.
 An equal budget says nothing about equal coverage.
@@ -136,7 +136,6 @@ kimi-harness items verify-thinking --run-dir "$RUN" \
 Read `items[].wire_verdict` alongside the combined `status`, per-request
 `missing` and `mismatches`. A complete scoped pass exits 0. A failed
 assertion exits 1. Missing evidence exits 2. A corrupt or unrelated file
-returns a structured error and exits 2. `mandatory_status` excludes the
-optional P1.7 row. Extra measurements cannot repair a failing wire result.
+returns a structured error and exits 2. `mandatory_status` includes all ten rows, including P1.7. Extra measurements cannot repair a failing wire result.
 The umbrella feature row 9, other engineering requirements, vendor accuracy
 and stress runs remain separate.

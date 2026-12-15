@@ -33,6 +33,13 @@ items:
   witnesses:
   - 工程验收1-01
   - 共享-validate-01
+  conflicts:
+  - case: 工程验收1-01
+    steps: [0, 1]
+    field: temperature
+    document: 中文表要求开启思考后非 1.0 返回 400，英文只要求越界时报错。
+    reference: KVV:params
+    alternative: 开启思考明确接受 0.6 和 0。0.7 未列入官方矩阵。
   model_checks:
   - {case: 共享-validate-01, expect: {rendered_channel: think, temperature: 1.0}}
   notes: 中文要求修改为其他值应返回 HTTP 400，英文只提越界。按中文要求，开启思考且温度为 0.6、0 或 0.7 时必须返回指向 temperature 的 HTTP 400。省略温度时还需检查实际采样值。
@@ -68,7 +75,7 @@ items:
   group: feature
   mandatory: true
   entry: wire
-  coverage: wired
+  coverage: partial
   stage: normalize
   witnesses:
   - 共享-normalize-01
@@ -100,7 +107,7 @@ items:
   - 工程验收4-18
   - 工程验收4-19
   - 工程验收4-20
-  notes: 25 条官方 image payload 逐条落成用例，原样回放（仅剥离 runner 拥有的 model/stream/token 上限字段）。覆盖官方声明的全部维度：1224 个 image part、object 形式 1208 / string 形式 16、user 位置 1188 / tool 位置 36、stop 19 / tool_calls 6、单请求最多 1000 张图。payload 内凭据样字符串已按仓库凭据规则脱敏。
+  notes: 25 条样例保持 stream 省略和 max_tokens 字段。第 4 条的消息已脱敏，其他样例仅替换目标模型。覆盖官方声明的全部维度：1224 个 image part、object 形式 1208 / string 形式 16、user 位置 1188 / tool 位置 36、stop 19 / tool_calls 6、单请求最多 1000 张图。payload 内凭据样字符串已按仓库凭据规则脱敏。
 - id: 工程验收5
   source: 工程验收表 行 6
   requirement: 支持 trace id（OpenTelemetry）。
@@ -139,14 +146,48 @@ items:
   group: feature
   mandatory: true
   entry: wire
-  coverage: wired
+  coverage: partial
   stage: assemble
-  witnesses:
-  - 共享-assemble-04
-  - 共享-assemble-02
-  - 共享-render-02
-  - 共享-assemble-05
-  notes: 该行的逐条展开见 stream-2026-12-08/items.yaml；此处只记录行级见证。
+  aggregate_of:
+  - 工程验收14
+  - 工程验收15
+  - 工程验收16
+  - 工程验收17
+  - 工程验收18
+  - 工程验收19
+  - 工程验收20
+  - 工程验收21
+  - 工程验收22
+  - 工程验收23
+  - 工程验收24
+  - 工程验收25
+  - 工程验收26
+  - 工程验收27
+  - 工程验收28
+  - 工程验收29
+  - 工程验收30
+  - 工程验收31
+  - 工程验收32
+  - 工程验收33
+  - 工程验收34
+  - 工程验收35
+  - 工程验收36
+  - 工程验收37
+  - 工程验收38
+  - 工程验收39
+  - 工程验收40
+  - 工程验收41
+  - 工程验收42
+  - 工程验收43
+  - 工程验收44
+  - 工程验收45
+  - 工程验收46
+  - 工程验收47
+  - 工程验收48
+  - 工程验收49
+  - 工程验收50
+  - 工程验收51
+  notes: 汇总 P0、P1 的所有子项。P1.13 缺少可控的扩展结束原因样例，未补齐时不能宣称全部通过。
 - id: 工程验收9
   source: 工程验收表 行 10
   requirement: 实现 New Model Feature Spec List for Vendor 里的 K3.1 功能并通过测试。
@@ -234,7 +275,7 @@ items:
   group: feature
   mandatory: true
   entry: wire
-  coverage: wired
+  coverage: partial
   stage: tool
   witnesses:
   - 工程验收13-10
@@ -249,8 +290,9 @@ items:
   - 工程验收13-08
   - 工程验收13-01
   - 工程验收13-03
-  notes: 12 条官方 OpenClaw payload 逐条落成用例，原样回放。最长 364 条消息、61 个工具声明；11 条断言 finish_reason = tool_calls，line 0 那条只断言请求被接受。payload 内凭据样字符串已按仓库凭据规则脱敏。
+  notes: 12 条均要求返回工具调用。line 0 省略上限，line 101 保留 max_completion_tokens 和非流式 stream_options。4 条消息有脱敏替换。
 - id: 精度验收-toolcall_thinking_effort-max
+  benchmark: {task: kimi_toolcall, effort: max, sheet_max_tokens: 32768}
   source: 2.1 Think Mode — toolcall_thinking_effort
   requirement: KVV 精度：toolcall_thinking_effort，effort=max（参数：max_tokens=32768 / temperature=1.0 / top_p=0.95 / reasoning_effort=max）
   group: precision
@@ -262,6 +304,7 @@ items:
   method: KVV（Kimi-Vendor-Verifier）
   official_result: '0.977'
 - id: 精度验收-toolcall_thinking_effort-high
+  benchmark: {task: kimi_toolcall, effort: high, sheet_max_tokens: 32768}
   source: 2.1 Think Mode — toolcall_thinking_effort
   requirement: KVV 精度：toolcall_thinking_effort，effort=high（参数：同上，effort：high）
   group: precision
@@ -273,6 +316,7 @@ items:
   method: KVV（Kimi-Vendor-Verifier）
   official_result: '0.975'
 - id: 精度验收-ocrbench_thinking_effort-max
+  benchmark: {task: ocrbench, effort: max, sheet_max_tokens: 16384}
   source: 2.1 Think Mode — ocrbench_thinking_effort
   requirement: KVV 精度：ocrbench_thinking_effort，effort=max（参数：max_tokens=16384 / temperature=1.0 / top_p=0.95 / reasoning_effort=max）
   group: precision
@@ -284,6 +328,7 @@ items:
   method: KVV（Kimi-Vendor-Verifier）
   official_result: '0.869'
 - id: 精度验收-ocrbench_thinking_effort-high
+  benchmark: {task: ocrbench, effort: high, sheet_max_tokens: 16384}
   source: 2.1 Think Mode — ocrbench_thinking_effort
   requirement: KVV 精度：ocrbench_thinking_effort，effort=high（参数：同上，effort：high）
   group: precision
@@ -295,6 +340,7 @@ items:
   method: KVV（Kimi-Vendor-Verifier）
   official_result: '0.872'
 - id: 精度验收-mmmu-pro_thinking_effort-max
+  benchmark: {task: mmmu, effort: max, sheet_max_tokens: 65536}
   source: 2.1 Think Mode — MMMU_pro_thinking_effort
   requirement: KVV 精度：MMMU_pro_thinking_effort，effort=max（参数：max_tokens=65536 / temperature=1.0 / top_p=0.95 / reasoning_effort=max）
   group: precision
@@ -306,6 +352,7 @@ items:
   method: KVV（Kimi-Vendor-Verifier）
   official_result: '0.846'
 - id: 精度验收-mmmu-pro_thinking_effort-high
+  benchmark: {task: mmmu, effort: high, sheet_max_tokens: 65536}
   source: 2.1 Think Mode — MMMU_pro_thinking_effort
   requirement: KVV 精度：MMMU_pro_thinking_effort，effort=high（参数：同上，effort：high）
   group: precision
@@ -317,6 +364,7 @@ items:
   method: KVV（Kimi-Vendor-Verifier）
   official_result: '0.829'
 - id: 精度验收-beam-1m
+  benchmark: {task: beam, effort: max, sheet_max_tokens: null}
   source: 2.1 Think Mode — Beam 1M
   requirement: KVV 精度：Beam 1M（参数：effort：max，max_tokens default）
   group: precision

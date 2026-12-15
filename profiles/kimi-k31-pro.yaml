@@ -6,7 +6,7 @@ contract:
   vendor: moonshot
   release: k3.1-pro
   # Version of this reviewed acceptance definition, independent of the engine build.
-  revision: "2026-12-14.2"
+  revision: "2026-12-15.1"
   provenance: sources/provenance.yaml
   case_files:
     - eval/assemble/cases.jsonl
@@ -30,7 +30,7 @@ contract:
     default_output_tokens: 131072
     completion_tokens: pending_channel_prefix
   suite_source: kimi_vendor_verifier_checkout
-  suites: [k3-features, prompt-tokens, params, tool-call-json-schema]
+  suites: [k3-features, prompt-tokens, params, tool-call-json-schema, toolcall-reject-cases]
   # Flat unions of reviewed selectors. The thinking group is derived from thinking_items below.
   test_groups:
     smoke: [smoke]
@@ -41,6 +41,9 @@ contract:
     structured-output: ["item:工程验收57"]
     usage: ["item:工程验收7", "item:工程验收14", "item:工程验收15", "item:工程验收17", "item:工程验收31", "item:工程验收45", "item:工程验收46", "item:工程验收54"]
     multimodal: ["item:工程验收60", "tag:image"]
+    attachments: ["tag:attachment"]
+    attachment-source: ["tag:attachment-source"]
+    attachment-redacted: ["tag:attachment-redacted"]
     engineering: ["item:工程验收*"]
     regression: ["tag:regression"]
   thinking_items: [工程验收0, 工程验收1, 工程验收3, 工程验收10, 工程验收11, 工程验收12, 工程验收25, 工程验收38, 工程验收58, 工程验收59]

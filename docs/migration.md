@@ -18,6 +18,11 @@ Editing a version number invalidates their integrity checks.
 - Archived endpoint report formats 4 and 5 remain readable. Compare only
   reports of the same format with compatible contracts and scenarios.
   A cross-format comparison cannot establish a fix or regression.
+- Contract `2026-12-15.1` adds reviewed vendor populations, scoped shared
+  assertions, P0/P1 aggregation and explicit attachment fidelity. Retain the
+  previous result as recorded. Recreate the wire plan before any retest.
+  A redacted static request can be verified offline when both the exact
+  original fixture digest and the redacted body agree with the frozen plan.
 - The v1 contract revision `2026-12-14.2` identifies Kimi K3.1 test
   groups, usage accounting, the official suite source and the revised
   coverage of engineering row 2. Existing v1 runs with intact receipts

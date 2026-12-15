@@ -7,7 +7,7 @@ from pathlib import Path
 from .config import ConfigError
 from .contracts import SCHEMA_VERSION, validate_contract
 from .gateway import TRACE_HEADERS, correlate
-from .reporting import summarize, summary_lines
+from .reporting import evidence_lines, summarize, summary_lines
 from .saved_run import SavedRun, read_object, require
 
 
@@ -67,6 +67,7 @@ def review(run: SavedRun, gateway: Path | None, thinking: Path | None,
     result = {"kind": "run_review", "schema_version": SCHEMA_VERSION, "endpoint_requests": 0, "status": status,
               "model": report["model"], "contract": report["contract"], "plan_sha256": report["plan_sha256"],
               "report_sha256": run.report_sha256, "wire_status": report["status"], "summary": summary,
+              "gate_summary": report["gate_summary"], "official_suites": report["official_suites"],
               "client_requests": len(run.receipts), "reported_usage": dict(usage),
               "gateway": joined, "thinking": focused,
               "scope": "Archived endpoint evidence. A gateway join verifies correspondence only. "
@@ -78,7 +79,7 @@ def review(run: SavedRun, gateway: Path | None, thinking: Path | None,
 def markdown(data: dict) -> str:
     lines = [f"# Run review · {data['model']}", "", f"Endpoint verdict **{data['wire_status']}**",
              f" · Client requests {data['client_requests']}", "", data["scope"], "",
-             f"Plan `{data['plan_sha256']}`", "", *summary_lines(data["summary"])]
+             f"Plan `{data['plan_sha256']}`", "", *evidence_lines(data), *summary_lines(data["summary"])]
     if focus := data["thinking"]:
         lines.extend(["", "## Recorded thinking verification", "",
                       f"Source `{focus['source'] or 'wire only'}` · Missing "

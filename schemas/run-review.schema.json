@@ -10,6 +10,8 @@
     "endpoint_requests":{"const":0},
     "status":{"$ref":"report.schema.json#/properties/status"},
     "wire_status":{"$ref":"report.schema.json#/properties/status"},
+    "gate_summary":{"$ref":"report.schema.json#/properties/gate_summary"},
+    "official_suites":{"$ref":"report.schema.json#/properties/official_suites"},
     "model":{"type":"string"},
     "contract":{"$ref":"contract.schema.json"},
     "plan_sha256":{"$ref":"#/$defs/hash"},

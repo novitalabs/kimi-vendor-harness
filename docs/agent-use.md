@@ -215,12 +215,28 @@ An observation-only witness leaves a fully exercised wired row `observed`
 and the mandatory item gate incomplete. It cannot establish a fix.
 External rows start at `external`.
 
+Engineering row 8 expands to all mandatory P0 and P1 rows. Its coverage is
+partial while P1.13 lacks a controllable trigger. The result on a receipt
+describes the entire request. For a shared case, check each item's scoped
+witness status. Unassigned errors stay visible across witnesses. A P2.1
+ID-format problem alone affects row 52. A simultaneous failure of a required
+assertion still fails the required gate. Inspect `summary.source_conflicts`
+for temperature, candidate count and missing logprob keys.
+
+For attachments, `group:attachment-source` keeps every reviewed field except
+the serving alias. `group:attachment-redacted` selects the five histories
+with sanitized messages. `group:attachments` selects both. Read
+`source.attachment.fidelity` and `body_sha256` on each case. OpenClaw line
+0 omits the cap and line 101 retains the source's nonstream request with
+`stream_options` and `max_completion_tokens`. A rejection of that fixture
+needs a separate diagnosis. All twelve require a tool call.
+
 A negative sampling test needs a matching status, error envelope and field.
 `rejection_cause_unconfirmed` alone is inconclusive. Check the client error
 and the corresponding gateway trace before assigning a rejection to an engine.
 
 `gate_summary` covers selected required gates. Its `items` section tracks
-mandatory wire rows with witnesses and lists external results separately.
+all mandatory wire rows, including gaps, and lists external results separately.
 Inspect the registry gaps and individual verdicts even when the run passes.
 Keep acceptance, accuracy and service health separate.
 
@@ -261,6 +277,10 @@ Commands can contain placeholders and even `--execute`. Never evaluate them
 automatically. Without access metadata, expect `entry_service_access_required`
 for a named method. Other benchmarks keep their [own launchers and scoring](accuracy.md).
 Only `KVV:<suite>` rows relay a saved suite report.
+The [suite and benchmark guide](accuracy.md) documents `--baseline`,
+`--parameter-source`, the supplementary rejection suite, and the
+`--focus thinking` subset. Use `--collect-only` on a trusted checkout to
+verify the reviewed pytest IDs before considering an execution.
 
 The preview normally exits **2** with `executed: false`, `status: blocked`
 and `official_suite_authorization_required`. Inspect the resolved command.
@@ -299,21 +319,25 @@ Preserve the original report alongside `official_suites` and `items[]`.
 | No matching report | `external` |
 | Preview or refused LFS checkout | `not_run` |
 | Timeout, unreadable summary or missing confirmation | `blocked` |
-| Completed `--endpoint-only` diagnostic | `partial` |
-| Official pytest failure, even with a different total | `failed` |
+| Completed `--endpoint-only` or focused diagnostic | `partial` |
+| Service failure or missing HTTP evidence | `blocked` with raw pytest outcome retained |
+| Official pytest failure with healthy transport, even with a different total | `failed` |
 | Same total with a different pass/skip tally | `failed` |
 | Different total alone (`official_suite_not_comparable`, `match: null`) | `partial` |
 | Matched counts without a verified checkout and invocation | `partial` or `blocked` |
-| Verified official invocation with comparable, matching counts | `passed` |
+| Verified candidate or regression result with matching counts | `partial` pending certification |
+| Verified complete invocation on a confirmed certification baseline, with matching counts | `passed` |
 
-The contract's `suite_source` selects the executable checkout pin.
-`provenance` records the full expected revision, Git cleanliness, LFS
-pointer check, command and target checks. The data check covers files
-in the pinned checkout. It cannot attest to an external data service.
+The contract's `suite_source` identifies the baseline manifests.
+`provenance` records the expected revision, Git cleanliness, materialized
+fixture and lock digests, node identity, command and target checks.
+Compare `baseline_match` against the pinned population and `match` against
+the sheet. The transport observer cannot attest to an external data service.
 KVV has no flag for arbitrary service headers. A target with custom headers
 cannot be verified by this launcher. Only verbosity, color and traceback flags can be added
-without invalidating the invocation. A matched tally with unverified
-identity returns `incomplete` and exits 2. Explicit failures stay visible.
+without invalidating the invocation. A different commit, dirty checkout,
+incorrect lock or dataset, or substituted test population blocks launch.
+A matched tally with unverified invocation or HTTP evidence is incomplete.
 The relay rechecks the command, service and pin. Legacy reports without
 provenance cannot establish a pass.
 

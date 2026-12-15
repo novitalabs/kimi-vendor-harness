@@ -5,7 +5,8 @@ import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import ConfigError, canonical_hash, find_secret, safe_path, strict_json
+from .config import (ConfigError, ServiceAccess, canonical_hash, find_secret, redact, safe_path,
+                     strict_json, workspace_root)
 from .contracts import SCHEMA_VERSION, validate_contract
 from .execution_plan import load_plan
 from .item_rollup import item_verdict
@@ -63,6 +64,32 @@ class SavedRun:
         return index
 
 
+def _request_matches(evidence: dict, plan: dict, unit: dict) -> bool:
+    """For a redacted static fixture verify both representations against the frozen plan."""
+    if canonical_hash(evidence["request"]) == evidence["request_sha256"]:
+        return True
+    if (unit["binding_sha256"] != canonical_hash(None)
+            or unit["request_sha256"] != evidence["request_sha256"]):
+        return False
+    from .protocols import resolve_protocol
+    from .request_preparation import materialize_step
+
+    try:
+        case = next(c for c in plan["cases"] if c["id"] == unit["id"])
+        step = case["steps"][unit["step"]]
+        path = step["request_fixture"]
+        root = workspace_root()
+        if hashlib.sha256(safe_path(root, path).read_bytes()).hexdigest() != plan["inputs"][path]:
+            return False
+        request = materialize_step(step, case, ServiceAccess.from_dict(plan["target"]), unit["mode"], root,
+                                   token_field=plan["execution"]["token_parameter"],
+                                   protocol=resolve_protocol(plan["contract_authority"]["stream_protocol"]))
+    except (StopIteration, KeyError, IndexError, TypeError, ValueError, ConfigError, OSError):
+        return False
+    return (canonical_hash(request) == unit["request_sha256"]
+            and canonical_hash(redact(request)) == canonical_hash(evidence["request"]))
+
+
 def read_run(directory: Path) -> SavedRun:
     """Check byte bindings and identities. Keep original endpoint verdicts and redactions."""
     directory = directory.resolve()
@@ -107,7 +134,7 @@ def read_run(directory: Path) -> SavedRun:
                 and evidence["binding_sha256"] == unit["binding_sha256"]
                 and evidence["template_request_sha256"] == unit["request_sha256"]
                 and canonical_hash(evidence["expect"]) == unit["expect_sha256"]
-                and canonical_hash(evidence["request"]) == evidence["request_sha256"]
+                and _request_matches(evidence, plan, unit)
                 and (unit["binding_sha256"] != canonical_hash(None)
                      or evidence["request_sha256"] == unit["request_sha256"]),
                 "receipt request, binding, assertion or result mismatch")
@@ -134,6 +161,7 @@ def read_run(directory: Path) -> SavedRun:
             computed = item_verdict(raw_item, by_case, set(by_case))
             # Older v1 reports omitted nested problem codes. Recover them from the receipts.
             require(all(actual.get(k) == computed[k] for k in
-                        ("mandatory", "coverage", "entry", "witnesses", "missing_witnesses", "verdict")),
+                        ("mandatory", "coverage", "entry", "witnesses", "missing_witnesses", "verdict"))
+                    and all(actual.get(k) == computed.get(k) for k in ("aggregate_of", "other_assertions", "conflicts")),
                     "item verdict differs from the recorded units")
     return SavedRun(plan, report, report_hash, receipts)

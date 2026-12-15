@@ -340,6 +340,9 @@ def _usage(chunks, choices, request, checks, done, add):
         if choice.get("finish_reason") is not None and usage is None:
             add("stream_finish_usage_missing", "finish frame needs choice-level usage", path=[*path, "usage"])
         elif usage is not None:
+            if choice.get("finish_reason") is None:
+                add("stream_usage_position", "intermediate choices must omit usage or set it to null",
+                    path=[*path, "usage"])
             _usage_details(usage, [*path, "usage"], add)
 
 
