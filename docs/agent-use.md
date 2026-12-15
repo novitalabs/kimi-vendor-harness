@@ -17,6 +17,7 @@ describe the deployment. Never pick a contract by guessing from an alias.
 | Can I reproduce a wire failure? | [Freeze a plan](#freeze-a-plan), then [run it](#run-a-reviewed-plan) | Only the run sends requests |
 | Which vendor suite owns this row? | [External entries and KVV](#external-entries-and-kvv) | Preview is local. Executing a suite has its own cost |
 | Which gateway attempts correspond to this run? | [Import a redacted export and review the run](gateway-evidence.md) | None |
+| How did the frontend process these requests? | [Replay a pinned frontend or join actual model measurements](engine-evidence.md) | Offline with a local adapter |
 | Did the result change? | [Compare and retest](#compare-and-retest) | Comparison and planning are local |
 
 ## Find the row
@@ -426,5 +427,7 @@ requires reconciliation before retry. Never assume zero cost.
 | `renderer_validation` / `renderer_report` | 1 | `renderer-report.schema.json` |
 | `report_comparison` | 1 | `comparison.schema.json` |
 | `gateway_evidence` | 1 | `gateway-evidence.schema.json` |
+| `engine_replay` | 1 | `engine-replay.schema.json` |
+| `engine_evidence` | 1 | `engine-evidence.schema.json` |
 | `run_review` | 1 | `run-review.schema.json` |
 | `error` | 1 | `error.schema.json` |

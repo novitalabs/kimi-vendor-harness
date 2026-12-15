@@ -13,6 +13,7 @@ and its command is `kimi-harness`.
 | [Wire protocol](src/novita_self_test/protocols.py) | Compile requests and apply the checks for Kimi or the supported Chat Completions subset. |
 | [Serving target](cases/service-access.example.json) | Bind the same contract to a particular endpoint, model alias, engine build and gateway. |
 | [Gateway evidence](docs/gateway-evidence.md) | Join redacted attempts to saved receipts and report routing, retry and error rewrite evidence offline. |
+| [Engine evidence](docs/engine-evidence.md) | Replay client JSON through a local frontend or link independent measurements to final Fusion attempts. |
 | [Evidence and verdicts](docs/agent-use.md#read-a-wire-report) | Retain redacted request receipts, assess each requirement and compare compatible runs. |
 
 **Kimi K3.1-Pro** (`kimi-k31-pro`) is the only reviewed model contract in v1.
@@ -34,7 +35,9 @@ The [thinking checks](knowledge/reasoning/README.md) cover the official
 `thinking` object, the `reasoning_effort` fallback, disabled-mode accounting
 and preservation of historical reasoning. Wire responses can show whether
 reasoning was delivered. Check the effective tier and normalized `keep` field
-with an independent component adapter. Other checks cover sampling, response
+with an independent component adapter. The optional [K3.1 Rust example](docs/engine-evidence.md)
+uses a pinned checkout in an isolated build. A source replay cannot stand
+in for same-request model observations. Other checks cover sampling, response
 headers, multimodal transport and `internal_content` token prefixes.
 
 ## Install
@@ -192,6 +195,7 @@ can include skips or retries. Inspect `http` for observed response codes.
 | `--version` | Print the installed harness version | None |
 | `contracts` | List model keys, releases, contract digests, protocols and bindings | None |
 | `gateway import` | Normalize a redacted Fusion export against archived v1 receipts | None |
+| `engine replay/import` | Inspect local source behavior or bind actual runtime controls to a run | None with a local adapter |
 | `report` | Review a saved run in JSON or Markdown, with optional gateway evidence | None |
 | `plan` | Select cases, inspect requirements and budgets, freeze a target | None |
 | `lint` | Validate all cases or exact files/ids with source locations | None |

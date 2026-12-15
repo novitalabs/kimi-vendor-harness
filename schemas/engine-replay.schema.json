@@ -1,0 +1,35 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "$id":"engine-replay.schema.json",
+  "type":"object","additionalProperties":false,
+  "required":["schema_version","kind","source","input","endpoint_requests","producer","contract","comparison_contract",
+              "plan_sha256","report_sha256","gateway_sha256","served_model","status","prepared","rejected","mismatched_checks","missing_checks","records","scope"],
+  "properties":{
+    "schema_version":{"const":1},"kind":{"const":"engine_replay"},"source":{"const":"source_replay"},
+    "input":{"const":"client_body"},"endpoint_requests":{"const":0},
+    "producer":{"$ref":"engine-probe.schema.json#/$defs/producer"},
+    "contract":{"$ref":"contract.schema.json"},"comparison_contract":{"$ref":"contract.schema.json"},
+    "plan_sha256":{"$ref":"engine-probe.schema.json#/$defs/hash"},
+    "gateway_sha256":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"},
+    "served_model":{"type":"string","minLength":1},
+    "report_sha256":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"},
+    "status":{"enum":["failed","incomplete","ready"]},"scope":{"type":"string"},
+    "prepared":{"type":"integer","minimum":0},"rejected":{"type":"integer","minimum":0},
+    "mismatched_checks":{"type":"integer","minimum":0},"missing_checks":{"type":"integer","minimum":0},
+    "records":{"type":"array","minItems":1,"items":{
+      "type":"object","additionalProperties":false,
+      "required":["ordinal","case","step","request_sha256","client","frontend","checks","admission","expected_http"],
+      "properties":{
+        "ordinal":{"type":"integer","minimum":1},"case":{"type":"string"},"step":{"type":"integer","minimum":0},
+        "request_sha256":{"$ref":"engine-probe.schema.json#/$defs/hash"},
+        "trace_id":{"type":["string","null"],"pattern":"^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,255}$"},
+        "wire_status":{"$ref":"gateway-evidence.schema.json#/$defs/status"},
+        "admission":{"enum":["prepared","prepared_for_negative","unexpected_rejection","rejected","unattributed_rejection","unknown"]},
+        "expected_http":{"type":"array","items":{"type":"integer"}},
+        "client":{"type":"object"},"gateway":{"type":"object"},"frontend":{"type":"object"},
+        "checks":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["item","missing","mismatches"],
+          "properties":{"item":{"type":"string"},"missing":{"type":"array","items":{"type":"string"}},
+                        "mismatches":{"type":"array","items":{"type":"string"}}}}}
+      }}}
+  }
+}

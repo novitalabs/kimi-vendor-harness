@@ -9,6 +9,7 @@
     "model": {"type": "string"}, "contract": {"$ref": "contract.schema.json"}, "endpoint_requests": {"const": 0},
     "status": {"$ref": "#/$defs/status"}, "mandatory_status": {"$ref": "#/$defs/status"},
     "plan_sha256": {"$ref": "thinking-observations.schema.json#/$defs/hash"},
+    "engine_evidence_sha256": {"$ref": "thinking-observations.schema.json#/$defs/hash"},
     "observations_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
     "source": {"enum": ["model_input", "loopback", null]},
     "runtime_id": {"type": ["string", "null"]}, "trace_header": {"type": "string"},

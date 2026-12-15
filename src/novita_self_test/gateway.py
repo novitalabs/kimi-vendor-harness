@@ -10,7 +10,7 @@ from .contracts import SCHEMA_VERSION, validate_contract
 from .saved_run import SavedRun, read_object, require
 
 TRACE_HEADERS = ("x-trace-id", "x-request-id", "x-msh-trace-id", "x-moongate-request-id")
-_FIELDS = ("upstream_request_id", "upstream_completion_id", "provider", "upstream_model",
+_FIELDS = ("upstream_request_id", "upstream_completion_id", "provider", "upstream_model", "upstream_request_sha256",
            "input_tokens", "output_tokens", "reasoning_tokens", "upstream_reasoning_effort", "request_body_keys")
 
 
@@ -95,7 +95,7 @@ def correlate(run: SavedRun, data: dict, *, importing: bool = False,
         if numbers == [0]:
             require(rows[0]["upstream_status"] is None
                     and not any(rows[0].get(field) for field in ("upstream_request_id", "upstream_completion_id",
-                                                               "cluster", "upstream_model", "provider")),
+                                                               "cluster", "upstream_model", "provider", "upstream_request_sha256")),
                     "attempt zero cannot have upstream evidence")
         final = rows[-1]
         require(receipt.status is not None and final["client_status"] == receipt.status

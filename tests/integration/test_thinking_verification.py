@@ -315,3 +315,122 @@ def test_saved_run_rejects_removed_receipt_and_wrong_join(replay, tmp_path, caps
     assert main(["report", "--run-dir", str(run)]) == 2
     error = json.loads(capsys.readouterr().out)
     assert error["endpoint_requests"] == 0 and error["error"]["code"] == "run_evidence_invalid"
+
+
+@pytest.fixture(scope="module")
+def linked_archive(archived, tmp_path_factory):
+    from novita_self_test.engine_evidence import import_engine
+    from novita_self_test.gateway import import_fusion
+    from novita_self_test.saved_run import read_run
+
+    root = tmp_path_factory.mktemp("engine-link")
+    directory, synthetic = archived
+    saved = read_run(directory)
+    gateway, capture = root / "gateway.json", root / "capture.json"
+    events = []
+    for r in saved.receipts:
+        trace = r.headers["x-trace-id"]
+        events.extend([
+            {"trace_id": trace, "attempt": 1, "upstream_request_id": f"retry-{r.ordinal}",
+             "upstream_status": 503, "client_status": None, "inference_cluster_id": "here"},
+            {"trace_id": trace, "attempt": 2, "upstream_completion_id": f"done-{r.ordinal}",
+             "upstream_request_id": f"final-{r.ordinal}", "upstream_model": "served-kimi-k3",
+             "upstream_status": r.status, "client_status": r.status, "inference_cluster_id": "here",
+             "upstream_request_sha256": canonical_hash({"upstream": r.ordinal})}])
+    fusion = root / "fusion.json"
+    fusion.write_text(json.dumps({"records": events[::-1]}))
+    gateway.write_text(json.dumps(import_fusion(saved, fusion, "x-trace-id")))
+    gaps = import_engine(saved, gateway, None)
+    assert gaps["status"] == "incomplete" and gaps["matched"] == 0
+    assert gaps["required"] == 28 and gaps["missing_fields"] == 57
+    by_trace = {r["trace_id"]: r for r in synthetic["observations"]}
+    records = []
+    for row in gaps["records"]:
+        n = row["ordinal"]
+        actual = by_trace[row["trace_id"]]
+        records.append({"upstream_completion_id": f"done-{n}", "attempt": 2, "model": "served-kimi-k3",
+                        "engine_request_id": f"engine-{n}", "ingress_sha256": canonical_hash({"upstream": n}),
+                        "observed": {k: actual[k] for k in row["required_fields"]}})
+    data = {"schema_version": 1, "kind": "engine_capture", "source": "loopback", "runtime_id": "synthetic-test",
+            "revision": "b" * 40, "plan_sha256": saved.plan["plan_sha256"], "report_sha256": saved.report_sha256,
+            "records": records[::-1]}
+    capture.write_text(json.dumps(data))
+    return saved, gateway, capture
+
+
+def test_linked_model_measurements_flow_through_cli(replay, linked_archive, tmp_path, capsys):
+    _, run, _ = replay
+    _, gw, capture = linked_archive
+    def cli(code, *args):
+        rc = main([str(a) for a in args])
+        result = json.loads(capsys.readouterr().out)
+        assert rc == code, result.get("error") or result.get("status")
+        assert result["endpoint_requests"] == 0
+        return result
+
+    args = ["--run-dir", run, "--gateway-evidence", gw]
+    before = (run / "report.json").read_bytes()
+    gap = cli(2, "engine", "import", *args)
+    assert gap["missing_fields"] == 57
+    inp = tmp_path / "joined.json"
+    data = cli(0, "engine", "import", *args, "--capture", capture, "--expect-cluster", "here", "--out", inp)
+    assert data["matched"] == 28 and data["status"] == "ready" and not data["revision_pinned"]
+    args += ["--engine-evidence", inp]
+    result = cli(0, "items", "verify-thinking", *args)
+    assert result["source"] == "loopback" and result["status"] == "passed"
+    focused = tmp_path / "thinking.json"
+    focused.write_text(json.dumps(result))
+    review = cli(2, "report", *args, "--thinking-verification", focused)
+    assert review["engine"]["matched"] == 28 and review["wire_status"] == "observed"
+    assert (run / "report.json").read_bytes() == before
+    assert cli(2, "report", "--run-dir", run, "--thinking-verification", focused)["kind"] == "error"
+    data["records"][0]["attempt"] = 9
+    inp.write_text(json.dumps(data))
+    assert cli(2, "report", *args)["kind"] == "error"
+
+
+def test_engine_rejects_ambiguous_or_untrusted_exports(linked_archive, tmp_path):
+    from novita_self_test.config import ConfigError
+    from novita_self_test.engine_evidence import import_engine
+
+    saved, gw, origin = linked_archive
+    source = json.loads(origin.read_bytes())
+    path = tmp_path / "capture.json"
+    for override in ({"source": "source_replay"}, {"runtime_id": "other"},
+                     {"plan_sha256": "1"*64}, {"report_sha256": "1"*64},
+                     {"records": [source["records"][0]] * 2}):
+        path.write_text(json.dumps({**source, **override}))
+        with pytest.raises(ConfigError):
+            import_engine(saved, gw, path)
+    for change in ({"model": "other"}, {"attempt": 1}, {"attempt": 0}, {"attempt": 2.0},
+                   {"ingress_sha256": "2"*64}, {"request_sha256": "2"*64},
+                   {"trace_id": "missing"}, {"upstream_request_id": "retry-1"},
+                   {"upstream_completion_id": "done-unknown"}, {"observed": {"n": True}},
+                   {"observed": {"messages": ["not for export"]}}, {"prompt_text": "private"}):
+        event = {**source["records"][0], **change}
+        path.write_text(json.dumps({**source, "records": [event]}))
+        with pytest.raises(ConfigError):
+            import_engine(saved, gw, path)
+    with pytest.raises(ConfigError):
+        import_engine(saved, gw, origin, "different-cluster")
+
+
+def test_engine_mismatch_and_unknown_fields_never_promote_a_wire_result(linked_archive, archived, tmp_path):
+    from novita_self_test.engine_evidence import import_engine
+    from novita_self_test.thinking_verification import verify_thinking
+
+    saved, gw, origin = linked_archive
+    path, result = tmp_path / "capture.json", tmp_path / "bound.json"
+    for missing in (True, False):
+        capture = json.loads(origin.read_bytes())
+        choice = next(e for e in capture["records"] if "n" in e["observed"])
+        if missing:
+            del choice["observed"]["n"]
+        else:
+            choice["observed"]["n"] = 2
+        path.write_text(json.dumps(capture))
+        evidence = import_engine(saved, gw, path)
+        assert evidence["missing_fields"] == int(missing)
+        result.write_text(json.dumps(evidence))
+        verified = verify_thinking(archived[0], gateway=gw, engine=result)
+        assert by_item(verified)["工程验收11"]["status"] == ("incomplete" if missing else "failed")

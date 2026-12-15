@@ -90,7 +90,10 @@ def parser() -> argparse.ArgumentParser:
     items_validate.add_argument("--model", default=DEFAULT_MODEL)
     verify = items_sub.add_parser("verify-thinking", help="replay saved thinking evidence offline, without endpoint traffic")
     verify.add_argument("--run-dir", type=Path, required=True, help="run directory with the frozen plan, report and receipts")
-    verify.add_argument("--observations", type=Path, help="independent model-input measurements from the same request traces")
+    measurements = verify.add_mutually_exclusive_group()
+    measurements.add_argument("--observations", type=Path, help="independent measurements from the same traces")
+    measurements.add_argument("--engine-evidence", type=Path, help="measurements bound to final Fusion attempts")
+    verify.add_argument("--gateway-evidence", type=Path)
     items_entry = items_sub.add_parser("entry", help="print an external suite's entry point; never runs it")
     items_entry.add_argument("--model")
     items_entry.add_argument("--baseline", choices=BASELINES, default="regression")
@@ -153,6 +156,21 @@ def parser() -> argparse.ArgumentParser:
         if action == "run":
             entry.add_argument("--adapter", required=True)
             entry.add_argument("--timeout", type=float, default=30)
+    engine = commands.add_parser("engine", help="offline frontend replay and request-bound observations")
+    engine_sub = engine.add_subparsers(dest="engine_command", required=True)
+    replay = engine_sub.add_parser("replay", help="diagnose client requests with a local source adapter")
+    source = replay.add_mutually_exclusive_group(required=True)
+    source.add_argument("--plan", type=Path)
+    source.add_argument("--run-dir", type=Path)
+    replay.add_argument("--gateway-evidence", type=Path)
+    replay.add_argument("--adapter", required=True)
+    replay.add_argument("--revision", required=True)
+    replay.add_argument("--timeout", type=float, default=60)
+    capture = engine_sub.add_parser("import", help="join sanitized engine events to final Fusion attempts")
+    capture.add_argument("--run-dir", type=Path, required=True)
+    capture.add_argument("--gateway-evidence", type=Path, required=True)
+    capture.add_argument("--capture", type=Path, help="without a capture, list outstanding observation keys")
+    capture.add_argument("--expect-cluster")
     gateway = commands.add_parser("gateway", help="import gateway evidence without network access")
     ingest = gateway.add_subparsers(dest="gateway_command", required=True).add_parser("import")
     ingest.add_argument("--run-dir", required=True, type=Path)
@@ -164,7 +182,8 @@ def parser() -> argparse.ArgumentParser:
     report.add_argument("--thinking-verification", type=Path, help="saved thinking_verification JSON")
     report.add_argument("--expect-cluster", help="check each forwarded attempt against this cluster")
     report.add_argument("--format", choices=("json", "markdown"), default="json")
-    for command in (ingest, report):
+    report.add_argument("--engine-evidence", type=Path)
+    for command in (ingest, report, replay, capture):
         command.add_argument("--out", type=Path, help="also write a new file, never replace saved evidence")
     comparison = commands.add_parser("compare", help="compare two endpoint reports offline without sending requests")
     comparison.add_argument("--baseline", required=True, type=Path)
@@ -277,13 +296,26 @@ def main(argv: Sequence[str] | None = None) -> int:
             output = run_renderer(args.vectors, getattr(args, "adapter", None), getattr(args, "timeout", 30))
             output["contract"] = identity(args.model)
             validate_contract(output, "renderer-report.schema.json")
+        elif args.command == "engine":
+            if args.engine_command == "replay":
+                from .engine_replay import replay
+                output = replay(directory=args.run_dir, plan_path=args.plan, gateway=args.gateway_evidence,
+                                adapter=args.adapter, revision=args.revision, timeout=args.timeout)
+                validate_contract(output, "engine-replay.schema.json")
+            else:
+                from .engine_evidence import import_engine
+                output = import_engine(read_run(args.run_dir), args.gateway_evidence, args.capture, args.expect_cluster)
+            if args.out:
+                with args.out.open("x", encoding="utf-8") as destination:
+                    destination.write(json_text(output))
         elif args.command in {"gateway", "report"}:
             run = read_run(args.run_dir)
             if args.command == "gateway":
                 output = import_fusion(run, args.fusion, args.trace_header)
                 text = json_text(output)
             else:
-                output = review(run, args.gateway_evidence, args.thinking_verification, args.expect_cluster)
+                output = review(run, args.gateway_evidence, args.thinking_verification, args.expect_cluster,
+                                engine=args.engine_evidence)
                 text = markdown(output) if args.format == "markdown" else json_text(output)
             if args.out:
                 with args.out.open("x", encoding="utf-8") as destination:
@@ -298,7 +330,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             validate_contract(output, "lint.schema.json")
         elif args.command == "items":
             if args.items_command == "verify-thinking":
-                output = verify_thinking(args.run_dir, args.observations)
+                output = verify_thinking(args.run_dir, args.observations, engine=args.engine_evidence,
+                                         gateway=args.gateway_evidence)
                 validate_contract(output, "thinking-verification.schema.json")
             elif args.items_command == "entry":
                 service = ServiceAccess.load(args.service_access) if args.service_access else None

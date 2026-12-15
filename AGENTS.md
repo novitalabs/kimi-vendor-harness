@@ -44,7 +44,7 @@ describes the model, protocol and deployment boundaries.
 - `kimi-harness` is the only installed test CLI. It provides `contracts`,
   `plan`, `lint`, `doctor`, `run`, `items validate/entry/verify-thinking`,
   `component list/validate/run`, `parser validate/run`,
-  `renderer validate/run`, `suite list/run`, `gateway import`, `report` and
+  `renderer validate/run`, `suite list/run`, `gateway import`, `engine replay/import`, `report` and
   offline `compare`. Do not add
   legacy aliases.
   `items entry` prints an external suite's command and never executes or scores
@@ -55,7 +55,9 @@ describes the model, protocol and deployment boundaries.
   `--execute`, a request ceiling and no implicit retries. Use contract-defined
   `group:` selectors for reviewed sets. Freeze the approved aggregate output
   budget with `--max-output-tokens` and check for server-default estimates.
-  Gateway evidence is offline and cannot change a stored endpoint verdict.
+  Gateway and engine evidence are offline and cannot change a stored endpoint verdict.
+  Source replay is diagnostic. Only trace-bound measurements may enter thinking verification.
+  Keep synthetic loopback and actual model input explicitly labeled.
 - Separate endpoint cases, parser adapter vectors and harness-local unit tests.
   Parser vectors never prove endpoint behavior.
 - HTTP auth/quota/timeout/429/5xx/connection problems are service or execution

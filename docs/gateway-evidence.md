@@ -95,3 +95,13 @@ stop details, and usage totals for receipts with reported counters.
 without selection metadata, an explicitly supplied thinking report
 identifies the requested focus. A tag-only plan can have no named item
 scope while still touching many items.
+
+## Engine-side joins
+
+Include `upstream_model` and a unique `upstream_completion_id` or
+`upstream_request_id` on the final successful attempt. If available, add
+`upstream_request_sha256` for the canonical post-rewrite JSON. The client
+receipt hash continues to describe the body before the gateway. When the
+outbound digest is supplied the engine capture must include the same
+`ingress_sha256`. See [engine evidence](engine-evidence.md) for the
+independent normalization, rendering and sampling measurements.

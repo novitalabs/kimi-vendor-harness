@@ -34,6 +34,7 @@
         "provider":{"$ref":"#/$defs/id"},
         "cluster":{"$ref":"#/$defs/id"},
         "upstream_model":{"$ref":"#/$defs/id"},
+        "upstream_request_sha256":{"$ref":"#/$defs/hash"},
         "version":{"$ref":"#/$defs/id"},
         "input_tokens":{"$ref":"#/$defs/tokens"},
         "output_tokens":{"$ref":"#/$defs/tokens"},

@@ -56,6 +56,11 @@ jq '[.items[].checks[] | {trace_id,request_sha256,fields:(.expected|keys)}]
 
 ## Obtain independent observations
 
+The [engine evidence flow](engine-evidence.md) links upstream identifiers to
+Fusion attempts. Supply `--engine-evidence` and `--gateway-evidence` together
+as an alternative to `--observations`. A source replay is ineligible. Include
+both linked files again when attaching this verification to a saved report.
+
 Use the captured response header to find the same request in the gateway
 trace, then follow its upstream attempt to the model input. A gateway field
 can be rewritten again by the frontend. Derive `rendered_channel` and

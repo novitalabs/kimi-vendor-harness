@@ -35,6 +35,22 @@ def _coord(row):
     return tuple(row.get(k) for k in ("id", "repeat", "group", "step", "mode"))
 
 
+def request_controls(body: dict) -> dict:
+    """Project only public control values. Omit text, arbitrary template options and credential material."""
+    result = {k: body[k] for k in ("temperature", "top_p", "frequency_penalty", "presence_penalty", "n")
+              if type(body.get(k)) in (int, float)}
+    tiers = ("low", "medium", "high", "max", "none")
+    if body.get("reasoning_effort") in tiers:
+        result["reasoning_effort"] = body["reasoning_effort"]
+    for key, fields in (("thinking", ("type", "keep", "effort")),
+                        ("chat_template_kwargs", ("thinking", "enable_thinking", "keep", "reasoning_effort", "thinking_effort"))):
+        if isinstance(options := body.get(key), dict):
+            result[key] = {k: options[k] for k in fields if k in options
+                           and (options[k] in (*tiers, "enabled", "disabled", "all", "interleaved", None)
+                                or isinstance(options[k], bool))}
+    return result
+
+
 @dataclass(frozen=True)
 class Receipt:
     ordinal: int
@@ -43,6 +59,7 @@ class Receipt:
     headers: dict
     usage: dict
     coordinate: tuple
+    controls: dict
 
 
 @dataclass(frozen=True)
@@ -51,6 +68,7 @@ class SavedRun:
     report: dict
     report_sha256: str
     receipts: list[Receipt]
+    directory: Path
 
     def by_trace(self, header: str) -> dict[str, Receipt]:
         index = {}
@@ -145,7 +163,7 @@ def read_run(directory: Path) -> SavedRun:
         response = evidence["response"] or {}
         usage = response.get("usage")
         receipts.append(Receipt(ordinal, evidence["request_sha256"], response.get("status"),
-                                response.get("headers") or {}, usage if isinstance(usage, dict) else {}, coord))
+                                response.get("headers") or {}, usage if isinstance(usage, dict) else {}, coord, request_controls(evidence["request"])))
     require(not units and not pending and len(receipts) == report["actual_requests"], "incomplete run manifest")
     # Check the aggregate against the receipt-bound units, including shared rows.
     by_case = {}
@@ -164,4 +182,4 @@ def read_run(directory: Path) -> SavedRun:
                         ("mandatory", "coverage", "entry", "witnesses", "missing_witnesses", "verdict"))
                     and all(actual.get(k) == computed.get(k) for k in ("aggregate_of", "other_assertions", "conflicts")),
                     "item verdict differs from the recorded units")
-    return SavedRun(plan, report, report_hash, receipts)
+    return SavedRun(plan, report, report_hash, receipts, directory)

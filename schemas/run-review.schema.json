@@ -22,6 +22,7 @@
       "prompt_tokens":{"$ref":"#/$defs/count"},"completion_tokens":{"$ref":"#/$defs/count"}
     }},
     "scope":{"type":"string"},
+    "engine":{"oneOf":[{"type":"null"},{"$ref":"engine-evidence.schema.json"}]},
     "gateway":{"type":["object","null"],"additionalProperties":false,
       "required":["status","source","matched","missing","upstream_traces","upstream_attempts","requests"],
       "properties":{

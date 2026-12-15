@@ -137,6 +137,23 @@ def _receipts(directory, units, report, witnesses, header, captures):
     return results, receipts
 
 
+def thinking_scope(plan: dict) -> tuple[set[str], dict]:
+    """Select archived witnesses, keeping the current comparison rules explicitly separate."""
+    model = plan["model"]
+    profile = load_profile(model)
+    scope = profile["contract"].get("thinking_items")
+    if not scope or plan.get("contract", {}).get("protocol") != "kimi-stream-k31":
+        raise ConfigError("contract_unknown", "engine diagnostics require a Kimi thinking contract")
+    cases = {w for row in plan["items"] if row["id"] in scope for w in row["witnesses"]}
+    checks = defaultdict(list)
+    for document in load_documents(model):
+        for item in document["items"]:
+            if item["id"] in scope:
+                for check in item.get("model_checks", []):
+                    checks[(check["case"], check.get("step", 0))].append((item["id"], check["expect"]))
+    return cases, checks
+
+
 def _matches(field, actual, expected):
     if field in SAMPLER_FLOATS:
         # Frontends commonly serialize these settings from float32.
@@ -182,7 +199,8 @@ def _summary(items):
     return "failed" if "failed" in statuses else "passed" if statuses == {"passed"} else "incomplete"
 
 
-def verify_thinking(directory: Path, observations: Path | None = None) -> dict:
+def verify_thinking(directory: Path, observations: Path | None = None, *,
+                    engine: Path | None = None, gateway: Path | None = None) -> dict:
     directory = directory.resolve()
     plan = load_plan(safe_path(directory, "plan.json"))
     report = load_report(safe_path(directory, "report.json"))
@@ -197,13 +215,23 @@ def verify_thinking(directory: Path, observations: Path | None = None) -> dict:
     rows = {i["id"]: i for d in docs for i in d["items"]}
     _require(set(scope) <= rows.keys(), "thinking requirement is missing from the registry")
     witnesses = {c for name in scope for c in rows[name]["witnesses"]}
-    capture, by_trace = _read_capture(observations, plan)
+    if bool(engine) != bool(gateway) or (engine and observations):
+        raise ConfigError("arguments_invalid", "engine evidence requires the matching gateway file and no other capture")
+    if engine:
+        from .engine_evidence import measurements, read_engine
+        from .saved_run import read_run
+        saved = read_run(directory)
+        _require(saved.plan == plan and saved.report == report, "run changed while binding engine evidence")
+        capture, by_trace = measurements(read_engine(saved, gateway, engine))
+    else:
+        capture, by_trace = _read_capture(observations, plan)
     header = capture.get("trace_header", "x-trace-id")
     results, receipts = _receipts(directory, units, report, witnesses, header, by_trace)
     selected = {case["id"] for case in plan["cases"]}
     items = [_item(rows[name], selected, results, receipts) for name in scope]
     return {"schema_version": SCHEMA_VERSION, "kind": "thinking_verification", "model": plan["model"], "endpoint_requests": 0,
             "plan_sha256": plan["plan_sha256"], "observations_sha256": capture.get("sha256"), "contract": plan["contract"],
+            **({"engine_evidence_sha256": capture["sha256"]} if engine else {}),
             "source": capture.get("source"), "runtime_id": capture.get("runtime_id"), "trace_header": header,
             "status": _summary(items), "mandatory_status": _summary(i for i in items if i["mandatory"]),
             "items": items, "scope": "Selected thinking requirements only. Observation provenance is caller-supplied. "
