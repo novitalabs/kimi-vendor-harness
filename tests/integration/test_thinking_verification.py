@@ -434,3 +434,98 @@ def test_engine_mismatch_and_unknown_fields_never_promote_a_wire_result(linked_a
         result.write_text(json.dumps(evidence))
         verified = verify_thinking(archived[0], gateway=gw, engine=result)
         assert by_item(verified)["工程验收11"]["status"] == ("incomplete" if missing else "failed")
+
+
+def write_json(path, data):
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("section", ["status", "gate", "items", "counts", "summary"])
+def test_review_recomputes_recorded_rollups(replay, section, capsys):
+    _, run, _ = replay
+    path = run / "report.json"
+    report = json.loads(path.read_bytes())
+    gate = report["gate_summary"]
+    if section == "status":
+        report["status"] = "passed"
+    elif section == "gate":
+        gate["status"] = "failed"
+    elif section == "items":
+        gate["items"]["status"] = "passed"
+    elif section == "counts":
+        gate["result_counts"]["failed"] = 3
+    else:
+        report["summary"]["retest"]["failed"] = ["invented"]
+    write_json(path, report)
+    assert main(["report", "--run-dir", str(run)]) == 2
+    output = json.loads(capsys.readouterr().out)
+    assert output["error"]["code"] == "run_evidence_invalid"
+
+
+def test_standalone_thinking_cannot_change_a_wire_review(replay, tmp_path, capsys):
+    invoke, run, capture = replay
+    wire = invoke(code=2)
+    focus = tmp_path / "focus.json"
+    args = ["report", "--run-dir", str(run), "--thinking-verification", str(focus)]
+    by_item(wire)["工程验收1"]["status"] = "passed"
+    write_json(focus, wire)
+    assert main(args) == 2
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "run_evidence_invalid"
+
+    measured = invoke(capture, code=0)
+    write_json(focus, measured)
+    assert main(args) == 2
+    reference = json.loads(capsys.readouterr().out)
+    assert reference["thinking"]["verification"] == "reference_only"
+    assert reference["status"] == "observed"
+    args += ["--observations", str(tmp_path / "measurements.json")]
+    assert main(args) == 2
+    assert json.loads(capsys.readouterr().out)["thinking"]["verification"] == "recomputed"
+    by_item(measured)["工程验收1"]["status"] = "failed"
+    write_json(focus, measured)
+    assert main(args[:-2]) == 2
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "run_evidence_invalid"
+    assert main(args) == 2
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "run_evidence_invalid"
+
+
+@pytest.mark.parametrize("remove_trace", [True, False])
+def test_missing_trace_keeps_all_required_measurements(replay, linked_archive, tmp_path, remove_trace):
+    from novita_self_test.engine_evidence import import_engine
+    from novita_self_test.run_review import review
+    from novita_self_test.saved_run import read_run
+    from novita_self_test.thinking_verification import verify_thinking
+
+    _, run, _ = replay
+    _, gw, origin = linked_archive
+    report = json.loads((run / "report.json").read_bytes())
+    index, result = next((i, r) for i, r in enumerate(report["results"]) if r["id"] == "共享-validate-01")
+    path = run / result["evidence"]
+    receipt = json.loads(path.read_bytes())
+    trace = receipt["response"]["headers"]["x-trace-id"]
+    if remove_trace:
+        del receipt["response"]["headers"]["x-trace-id"]
+        write_json(path, receipt)
+        result["evidence_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        write_json(run / "report.json", report)
+    saved = read_run(run)
+    gateway = json.loads(gw.read_bytes())
+    gateway.update(report_sha256=saved.report_sha256, status="incomplete",
+                   records=[r for r in gateway["records"] if r["trace_id"] != trace])
+    gw = write_json(tmp_path / "gw.json", gateway)
+    data = json.loads(origin.read_bytes())
+    data.update(report_sha256=saved.report_sha256,
+                records=[r for r in data["records"] if r["engine_request_id"] != f"engine-{index + 1}"])
+    evidence = import_engine(saved, gw, write_json(tmp_path / "partial.json", data))
+    assert (evidence["required"], evidence["matched"], evidence["missing_fields"]) == (28, 27, 8)
+    assert evidence["status"] == "incomplete"
+    missing = next(r for r in evidence["records"] if r["ordinal"] == index + 1)
+    assert missing["missing_reason"] == ("trace_id_missing" if remove_trace else "gateway_event_missing")
+    assert missing["trace_id"] == (None if remove_trace else trace)
+    engine = write_json(tmp_path / "engine.json", evidence)
+    checked = verify_thinking(run, gateway=gw, engine=engine)
+    view = review(saved, gw, write_json(tmp_path / "checked.json", checked), engine=engine)
+    assert view["status"] == "incomplete"
+    assert view["thinking"]["missing_fields"] == 8
+    assert view["thinking"]["missing_requests"] == 1

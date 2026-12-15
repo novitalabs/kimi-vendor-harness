@@ -211,6 +211,7 @@
           "const": 16777216
         },
         "max_output_tokens": {"type":["integer","null"],"minimum":0},
+        "require_hard_output_budget": {"const":true},
         "max_requests": {
           "type": "integer",
           "minimum": 0

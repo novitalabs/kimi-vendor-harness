@@ -25,6 +25,14 @@ def case_status(rows: list[dict]) -> str:
                 "passed")
 
 
+def wire_status(results: list[dict]) -> str:
+    """The endpoint verdict covers every selected unit, including observations."""
+    worst = case_status(results)
+    if worst in {"inconclusive", "unsupported", "contract_unknown", "not_run"}:
+        return "incomplete"
+    return worst
+
+
 def assertion_code(problem: dict) -> str:
     actual = problem.get("actual")
     if problem["code"] in {"response_invalid", "response_incomplete"} and isinstance(actual, dict):
@@ -184,26 +192,28 @@ def item_summary(documents: list[dict], cases: list[dict], results: list[dict],
         results_by_case.setdefault(row["id"], []).append(row)
     items = [item_verdict(item, results_by_case, selected, suite_results)
              for document in documents for item in items_of(document)]
+    return {"items": items, "gate": item_gate(items)}
+
+
+def item_gate(items: list[dict]) -> dict:
+    """Roll up mandatory rows separately from the selected case gate."""
     mandatory = [row for row in items if row["mandatory"]]
     wired_mandatory = [row for row in mandatory if row["entry"] == "wire"]
     failed = [row["id"] for row in wired_mandatory if row["verdict"] == "failed"]
     incomplete = [row["id"] for row in wired_mandatory if row["verdict"] not in {"passed", "failed"}]
     return {
-        "items": items,
-        "gate": {
-            "status": "failed" if failed else "incomplete" if incomplete else "passed" if wired_mandatory else "not_selected",
-            "required": len(wired_mandatory),
-            "failures": failed,
-            "gaps": incomplete,
-            "external": [row["id"] for row in mandatory
-                         if row["entry"] == "external" and row["verdict"] == "external"],
-            "official_suites": [{"id": row["id"], "verdict": row["verdict"]}
-                                for row in mandatory
-                                if row["entry"] == "external" and row["verdict"] != "external"],
-            "scope": "All mandatory wire rows, including gaps and unselected rows. "
-                     "External rows are judged by their own environment; when a vendor suite "
-                     "report is supplied, its own result is relayed here and never re-derived.",
-        },
+        "status": "failed" if failed else "incomplete" if incomplete else "passed" if wired_mandatory else "not_selected",
+        "required": len(wired_mandatory),
+        "failures": failed,
+        "gaps": incomplete,
+        "external": [row["id"] for row in mandatory
+                     if row["entry"] == "external" and row["verdict"] == "external"],
+        "official_suites": [{"id": row["id"], "verdict": row["verdict"]}
+                            for row in mandatory
+                            if row["entry"] == "external" and row["verdict"] != "external"],
+        "scope": "All mandatory wire rows, including gaps and unselected rows. "
+                 "External rows are judged by their own environment; when a vendor suite "
+                 "report is supplied, its own result is relayed here and never re-derived.",
     }
 
 

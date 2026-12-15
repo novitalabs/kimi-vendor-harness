@@ -19,7 +19,7 @@ _FORWARD = ("attempt", "cluster", "upstream_model", "upstream_request_sha256",
 def _join(run: SavedRun, gateway: dict, capture: dict | None, cluster: str | None) -> dict:
     correlate(run, gateway, expected_cluster=cluster)
     header = gateway["trace_header"]
-    traces = run.by_trace(header)
+    trace_by_ordinal = {r.ordinal: trace for trace, r in run.by_trace(header).items()}
     target = run.plan["target"]
     runtime = target.get("runtime_id", "")
     witnesses, rules = thinking_scope(run.plan)
@@ -37,7 +37,9 @@ def _join(run: SavedRun, gateway: dict, capture: dict | None, cluster: str | Non
     counts = Counter((k, row[k]) for row in gateway["records"] for k in _KEYS if k in row)
     final = {r["trace_id"]: r for r in gateway["records"] if r["client_status"] is not None}
     records, by_id = [], {}
-    for trace, receipt in sorted(traces.items(), key=lambda x: x[1].ordinal):
+    # A missing correlation key cannot remove an obligation from the denominator.
+    for receipt in run.receipts:
+        trace = trace_by_ordinal.get(receipt.ordinal)
         case, _, _, step, _ = receipt.coordinate
         wire = run.report["results"][receipt.ordinal - 1]
         if (case not in witnesses or receipt.status != 200 or wire["status"] not in {"passed", "observed"}):
@@ -52,12 +54,20 @@ def _join(run: SavedRun, gateway: dict, capture: dict | None, cluster: str | Non
                  "request_sha256": receipt.request_sha256, "required_fields": required,
                  "gateway": None, "capture_index": None, "missing": required}
         records.append(entry)
-        if not attempt or not attempt["attempt"] or attempt["upstream_status"] != 200:
+        if not attempt:
+            entry["missing_reason"] = "gateway_event_missing" if trace else "trace_id_missing"
+            continue
+        if not attempt["attempt"] or attempt["upstream_status"] != 200:
+            entry["missing_reason"] = "no_successful_upstream"
             continue
         entry["gateway"] = {k: attempt[k] for k in _FORWARD if k in attempt}
-        for key in _KEYS:
-            if key in attempt and counts[key, attempt[key]] == 1:
-                by_id[key, attempt[key]] = entry
+        keys = [(k, attempt[k]) for k in _KEYS
+                if k in attempt and attempt[k].lower() not in {"none", "null"}]
+        entry["missing_reason"] = "ambiguous_attempt" if keys else "upstream_id_missing"
+        for key in keys:
+            if counts[key] == 1:
+                by_id[key] = entry
+                entry["missing_reason"] = "engine_capture_missing" if attempt.get("upstream_model") else "upstream_model_missing"
 
     seen = set()
     for i, event in enumerate(capture["records"] if capture else []):
@@ -85,6 +95,10 @@ def _join(run: SavedRun, gateway: dict, capture: dict | None, cluster: str | Non
                                               or event["ingress"][k] != link["client"][k])
         link["capture_index"] = i
         link["missing"] = sorted(set(link["required_fields"]) - event["observed"].keys())
+        if link["missing"]:
+            link["missing_reason"] = "engine_field_missing"
+        else:
+            del link["missing_reason"]
 
     missing = sum(len(row["missing"]) for row in records)
     result = {"schema_version": SCHEMA_VERSION, "kind": "engine_evidence", "endpoint_requests": 0,
@@ -109,6 +123,10 @@ def import_engine(run: SavedRun, gateway: Path, capture: Path | None, cluster: s
 def read_engine(run: SavedRun, gateway: Path, evidence: Path, cluster: str | None = None) -> dict:
     data = read_object(evidence, "engine-evidence.schema.json")
     rebuilt = _join(run, read_object(gateway), data["capture"], cluster)
+    # Older v1 files did not report the reason. Still verify the entire population and all values.
+    if not any("missing_reason" in row for row in data["records"]):
+        for row in rebuilt["records"]:
+            row.pop("missing_reason", None)
     require(canonical_hash(rebuilt) == canonical_hash(data), "engine evidence no longer agrees with its inputs")
     return rebuilt
 

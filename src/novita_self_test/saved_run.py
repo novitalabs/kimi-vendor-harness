@@ -9,7 +9,9 @@ from .config import (ConfigError, ServiceAccess, canonical_hash, find_secret, re
                      strict_json, workspace_root)
 from .contracts import SCHEMA_VERSION, validate_contract
 from .execution_plan import load_plan
-from .item_rollup import item_verdict
+from .item_rollup import item_gate, item_verdict, wire_status
+from .reporting import summarize
+from .target_contract import gate_summary
 from .report_comparison import load_report
 
 
@@ -108,6 +110,35 @@ def _request_matches(evidence: dict, plan: dict, unit: dict) -> bool:
             and canonical_hash(redact(request)) == canonical_hash(evidence["request"]))
 
 
+# These v1 producers excluded uncovered wire rows from their stored item gate.
+# The frozen plan pins the producer. A label inside the report cannot opt a run out.
+_WITNESS_ONLY_GATE = {
+    "029be35287c747e6ea2fd71f8c24cfafc189429d61ef7261419b5472adc66521",  # 1c7e27b
+    "c111182440cdf17d406983433755d74ef443be92fe516573baa5baa257290b5b",  # ab4d0a9
+    "81e0eff9fcf11ae4b0d16894512023332dc49fb8bec2eb1c13977aa1b8ad6b87",  # eac66f2
+}
+
+
+def _verify_summaries(plan: dict, report: dict) -> None:
+    results, items = report["results"], report["items"]
+    require(report["status"] == wire_status(results), "wire status differs from the recorded units")
+    gate = gate_summary(plan["cases"], results, plan["repeat"], items)
+    recorded = report["gate_summary"]
+    require(all(recorded.get(k) == v for k, v in gate.items() if k != "scope"),
+            "case gate differs from the recorded units")
+    require(("items" in recorded) == bool(items), "item gate differs from the run")
+    if items:
+        legacy = plan["producer"]["source_sha256"] in _WITNESS_ONLY_GATE
+        expected = item_gate([row for row in items if not (
+            legacy and row["entry"] == "wire" and row["coverage"] == "gap")])
+        require(all(recorded["items"].get(k) == v for k, v in expected.items() if k != "scope"),
+                "item gate differs from the recorded units")
+    if "summary" in report:
+        expected = summarize(items, results, plan.get("selection"), report["stop_reason"])
+        require(canonical_hash(expected) == canonical_hash(report["summary"]),
+                "diagnostic summary differs from the recorded units")
+
+
 def read_run(directory: Path) -> SavedRun:
     """Check byte bindings and identities. Keep original endpoint verdicts and redactions."""
     directory = directory.resolve()
@@ -119,6 +150,7 @@ def read_run(directory: Path) -> SavedRun:
     require(plan["schema_version"] == report["schema_version"] == SCHEMA_VERSION
             and plan["plan_sha256"] == canonical_hash({k: v for k, v in plan.items() if k != "plan_sha256"})
             and all(plan.get(k) == report.get(k) for k in ("plan_sha256", "model", "contract", "target", "repeat"))
+            and ("producer" not in report or report["producer"] == plan["producer"])
             and plan["target"] and plan["request_budget"] == report["planned_requests"] == len(plan["units"]),
             "expected a matching v1 plan and report")
     units = {_coord(u): u for u in plan["units"]}
@@ -173,13 +205,17 @@ def read_run(directory: Path) -> SavedRun:
     items = {item["id"]: item for item in report["items"]}
     require(len(items) == len(report["items"]) and set(items) == {i["id"] for i in plan["items"]},
             "item set differs from plan")
+    require(list(items) == [i["id"] for i in plan["items"]], "item order differs from plan")
     for raw_item in plan["items"]:
+        actual = items[raw_item["id"]]
+        require(all(actual.get(k) == raw_item.get(k) for k in
+                    ("entry", "mandatory", "coverage", "group", "stage")), "item metadata differs from plan")
         if raw_item["entry"] == "wire":
-            actual = items[raw_item["id"]]
             computed = item_verdict(raw_item, by_case, set(by_case))
             # Older v1 reports omitted nested problem codes. Recover them from the receipts.
             require(all(actual.get(k) == computed[k] for k in
                         ("mandatory", "coverage", "entry", "witnesses", "missing_witnesses", "verdict"))
                     and all(actual.get(k) == computed.get(k) for k in ("aggregate_of", "other_assertions", "conflicts")),
                     "item verdict differs from the recorded units")
+    _verify_summaries(plan, report)
     return SavedRun(plan, report, report_hash, receipts, directory)

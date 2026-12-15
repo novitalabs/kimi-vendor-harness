@@ -88,3 +88,30 @@ def test_official_regression_even_when_wire_is_unchanged(local, tmp_path, monkey
     assert compared["changes"][0]["transition"] == "unchanged"
     assert compared["item_delta"] == [{"id": "精度验收-params", "before": "partial",
                                         "after": "failed", "transition": "regressed"}]
+
+
+def test_hard_output_budget_fails_before_dispatch_and_survives_freeze(local, tmp_path, monkeypatch):
+    cli, access = local
+    monkeypatch.setattr(CapabilityClient, "call", lambda *a, **kw: pytest.fail("unexpected HTTP request"))
+    unsafe = ["--select", "item:工程验收2", "--service-access", access, "--max-output-tokens", "131073"]
+    frozen = tmp_path / "estimated.json"
+    soft = cli(0, "plan", *unsafe, "--out", frozen)
+    assert soft["output_budget"]["default_cases"] == ["工程验收2-01"]
+    strict = "--require-hard-output-budget"
+    for command in (["plan", *unsafe], ["doctor", *unsafe], ["run", "--execute", *unsafe],
+                    ["doctor", "--plan", frozen, "--service-access", access],
+                    ["run", "--execute", "--plan", frozen, "--service-access", access]):
+        error = cli(2, *command, strict)
+        assert error["kind"] == "error" and error["endpoint_requests"] == 0
+        assert error["error"]["code"] == "output_budget_unbounded"
+    path = tmp_path / "strict.json"
+    args = ["--service-access", access, "--select", "共享-validate-01", "--max-output-tokens", "1024"]
+    normal = cli(0, "plan", *args)
+    reviewed = cli(0, "plan", *args, strict, "--out", path)
+    assert normal["units"] == reviewed["units"]
+    assert reviewed["execution"]["require_hard_output_budget"]
+    assert reviewed["plan_sha256"] != normal["plan_sha256"]
+    doctor = cli(0, "doctor", "--plan", path, "--service-access", access)
+    assert doctor["require_hard_output_budget"] and doctor["output_budget"]["default_tokens"] == 0
+    assert cli(2, "doctor", "--plan", path, "--service-access", access, "--max-output-tokens", "1023")[
+        "error"]["code"] == "output_budget_exceeded"

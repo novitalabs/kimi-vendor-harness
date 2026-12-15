@@ -278,6 +278,9 @@ codes:
   - code: output_budget_invalid
     family: config
     stage: authoring
+  - code: output_budget_unbounded
+    family: config
+    stage: authoring
   - code: output_budget_exceeded
     family: config
     stage: authoring

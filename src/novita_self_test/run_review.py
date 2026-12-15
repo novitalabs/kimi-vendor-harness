@@ -4,16 +4,45 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from .config import ConfigError, canonical_hash
+from .config import ConfigError, canonical_hash, workspace_root
+from .execution_plan import producer_identity
 from .contracts import SCHEMA_VERSION, validate_contract
 from .gateway import TRACE_HEADERS, correlate
 from .reporting import evidence_lines, summarize, summary_lines
 from .saved_run import SavedRun, read_object, require
 
 
-def _thinking(run: SavedRun, path: Path, engine: dict | None = None) -> dict:
-    """Display a supplied verification separately. It cannot override the wire report."""
-    data = read_object(path, "thinking-verification.schema.json")
+def _verification(run, thinking, gateway, engine, observations):
+    """Only a result rebuilt from its inputs can affect the review."""
+    from .thinking_verification import check_reference, verify_thinking
+
+    if engine and observations:
+        raise ConfigError("arguments_invalid", "engine evidence and standalone observations are mutually exclusive")
+    supplied = read_object(thinking, "thinking-verification.schema.json") if thinking else None
+    if not (supplied or engine or observations):
+        return None, False
+    if supplied and "engine_evidence_sha256" in supplied:
+        require(engine, "thinking verification needs its linked engine evidence")
+    current = run.plan["producer"] == producer_identity(workspace_root())
+    if not current or (supplied and supplied["source"] and not (engine or observations)):
+        if observations:
+            raise ConfigError("plan_drift", "recompute observations with the original producer")
+        if supplied and current:
+            require(supplied["observations_sha256"] and supplied["runtime_id"] and
+                    run.plan["target"].get("runtime_id") in ("", None, supplied["runtime_id"]),
+                    "standalone report has no matching observation identity")
+            check_reference(run, supplied)
+        return supplied, False
+    if not supplied and engine and run.plan["target"].get("think_mode") != "kimi":
+        return None, False
+    verified = verify_thinking(run.directory, observations, engine=engine, gateway=gateway if engine else None)
+    if supplied:
+        require(canonical_hash(supplied) == canonical_hash(verified),
+                "thinking result differs from the recorded measurements")
+    return verified, True
+
+
+def _thinking(run: SavedRun, data: dict, engine: dict | None, recomputed: bool) -> dict:
     require(data["plan_sha256"] == run.plan["plan_sha256"] and data.get("contract") == run.plan["contract"]
             and data["model"] == run.plan["model"] and data["trace_header"] in TRACE_HEADERS,
             "thinking report belongs to another plan")
@@ -23,6 +52,7 @@ def _thinking(run: SavedRun, path: Path, engine: dict | None = None) -> dict:
                 and data["source"] == (engine["capture"] or {}).get("source")
                 and data["runtime_id"] == (engine["runtime_id"] or None), "thinking verification needs its linked engine evidence")
     index = run.by_trace(data["trace_header"])
+    coordinates = {r.coordinate: r for r in run.receipts}
     rows = {x["id"]: x for x in run.report["items"]}
     statuses = {}
     missing = defaultdict(set)
@@ -33,18 +63,25 @@ def _thinking(run: SavedRun, path: Path, engine: dict | None = None) -> dict:
                 and item["mandatory"] == row["mandatory"], "inconsistent thinking item")
         statuses[key] = item["status"]
         for check in item["checks"]:
-            receipt = index.get(check["trace_id"])
-            require(receipt and receipt.request_sha256 == check["request_sha256"]
-                    and receipt.coordinate == tuple(check[k] for k in ("case", "repeat", "group", "step", "mode")),
+            coord = tuple(check[k] for k in ("case", "repeat", "group", "step", "mode"))
+            receipt = coordinates.get(coord)
+            require(receipt and receipt.request_sha256 == check["request_sha256"],
                     "thinking check has no matching receipt")
+            if check["trace_id"] is None:
+                require(receipt not in index.values() and not check["actual"] and check["missing"],
+                        "untraced results can only identify gaps")
+            else:
+                require(index.get(check["trace_id"]) is receipt, "thinking trace refers to another request")
             if check["missing"]:
                 missing[receipt.ordinal].update(check["missing"])
-    return {"source": data["source"], "statuses": statuses, "missing_requests": len(missing),
+    return {"source": data["source"], "verification": "recomputed" if recomputed else "reference_only",
+            "statuses": statuses, "missing_requests": len(missing),
             "missing_fields": sum(len(fields) for fields in missing.values())}
 
 
 def review(run: SavedRun, gateway: Path | None, thinking: Path | None,
-           expected_cluster: str | None = None, *, engine: Path | None = None) -> dict:
+           expected_cluster: str | None = None, *, engine: Path | None = None,
+           observations: Path | None = None) -> dict:
     report = run.report
     if expected_cluster and not gateway:
         raise ConfigError("arguments_invalid", "--expect-cluster requires --gateway-evidence")
@@ -55,12 +92,8 @@ def review(run: SavedRun, gateway: Path | None, thinking: Path | None,
         if not gateway:
             raise ConfigError("arguments_invalid", "engine evidence requires gateway evidence")
         bound = read_engine(run, gateway, engine, expected_cluster)
-    focused = _thinking(run, thinking, bound) if thinking else None
-    if bound and thinking:
-        from .thinking_verification import verify_thinking
-        verified = verify_thinking(run.directory, engine=engine, gateway=gateway)
-        require(canonical_hash(read_object(thinking)) == canonical_hash(verified),
-                "thinking result differs from the recorded engine measurements")
+    data, recomputed = _verification(run, thinking, gateway, engine, observations)
+    focused = _thinking(run, data, bound, recomputed) if data else None
     selection = run.plan.get("selection")
     if selection is None and focused:
         selection = {"requested_items": list(focused["statuses"])}
@@ -68,7 +101,7 @@ def review(run: SavedRun, gateway: Path | None, thinking: Path | None,
     status = report["status"]
     if any(x and x["status"] == "incomplete" for x in (joined, bound)) and status in {"observed", "passed"}:
         status = "incomplete"
-    if focused:
+    if focused and recomputed:
         states = set(focused["statuses"].values())
         if "failed" in states and status in {"passed", "observed", "incomplete"}:
             status = "failed"
@@ -123,7 +156,7 @@ def markdown(data: dict) -> str:
                          f"{keep_text} | {fields.get('temperature', 'unknown')} | {', '.join(row['missing']) or '—'} |")
     if focus := data["thinking"]:
         lines.extend(["", "## Recorded thinking verification", "",
-                      f"Source `{focus['source'] or 'wire only'}` · Missing "
+                      f"Source `{focus['source'] or 'wire only'}` · {focus['verification']} · Missing "
                       f"{focus['missing_fields']} fields across {focus['missing_requests']} requests.", "",
                       "| Item | Status |", "|---|---|"])
         lines.extend(f"| {name} | {verdict} |" for name, verdict in focus["statuses"].items())

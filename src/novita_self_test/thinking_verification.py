@@ -227,8 +227,7 @@ def verify_thinking(directory: Path, observations: Path | None = None, *,
         capture, by_trace = _read_capture(observations, plan)
     header = capture.get("trace_header", "x-trace-id")
     results, receipts = _receipts(directory, units, report, witnesses, header, by_trace)
-    selected = {case["id"] for case in plan["cases"]}
-    items = [_item(rows[name], selected, results, receipts) for name in scope]
+    items = _rollup(plan, rows, scope, results, receipts)
     return {"schema_version": SCHEMA_VERSION, "kind": "thinking_verification", "model": plan["model"], "endpoint_requests": 0,
             "plan_sha256": plan["plan_sha256"], "observations_sha256": capture.get("sha256"), "contract": plan["contract"],
             **({"engine_evidence_sha256": capture["sha256"]} if engine else {}),
@@ -236,3 +235,41 @@ def verify_thinking(directory: Path, observations: Path | None = None, *,
             "status": _summary(items), "mandatory_status": _summary(i for i in items if i["mandatory"]),
             "items": items, "scope": "Selected thinking requirements only. Observation provenance is caller-supplied. "
                                      "This does not certify an endpoint or replace vendor acceptance."}
+
+
+def _rollup(plan, rows, scope, results, receipts):
+    selected = {case["id"] for case in plan["cases"]}
+    return [_item(rows[name], selected, results, receipts) for name in scope]
+
+
+def check_reference(run, data: dict) -> None:
+    """Check internal consistency of a standalone claim. Never turn it into an observation."""
+    from .saved_run import require
+
+    claims = defaultdict(dict)
+    for row in data["items"]:
+        for check in row["checks"]:
+            trace = check["trace_id"]
+            for name, value in check["actual"].items():
+                require(trace and (name not in claims[trace] or _matches(name, value, claims[trace][name])),
+                        "inconsistent standalone measurements")
+                claims[trace][name] = value
+    model = run.plan["model"]
+    scope = load_profile(model)["contract"].get("thinking_items", [])
+    rows = {i["id"]: i for d in load_documents(model) for i in d["items"]}
+    results, receipts = defaultdict(list), defaultdict(list)
+    for result in run.report["results"]:
+        results[result["id"]].append(result)
+    header = data["trace_header"]
+    traces = {r.ordinal: trace for trace, r in run.by_trace(header).items()}
+    for r in run.receipts:
+        if run.report["results"][r.ordinal - 1]["status"] in SUCCESS:
+            case, repeat, group, step, mode = r.coordinate
+            trace = traces.get(r.ordinal)
+            identity = {"case": case, "repeat": repeat, "group": group, "step": step, "mode": mode,
+                        "trace_id": trace, "request_sha256": r.request_sha256}
+            receipts[case, step].append((identity, claims.get(trace, {})))
+    items = _rollup(run.plan, rows, scope, results, receipts)
+    require(canonical_hash(items) == canonical_hash(data["items"]) and data["status"] == _summary(items)
+            and data["mandatory_status"] == _summary(i for i in items if i["mandatory"]),
+            "standalone report is inconsistent with its claims")

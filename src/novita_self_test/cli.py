@@ -81,6 +81,8 @@ def parser() -> argparse.ArgumentParser:
                      help="relay a saved official suite report into the item rollup (repeatable)")
 
     for command in (plan, doctor, run):
+        command.add_argument("--require-hard-output-budget", action="store_true",
+                             help="reject any step without an explicit output cap, including default probes")
         command.add_argument("--max-output-tokens", type=int,
                              help="ceiling on planned output across candidates, steps and repeats")
 
@@ -183,6 +185,7 @@ def parser() -> argparse.ArgumentParser:
     report.add_argument("--expect-cluster", help="check each forwarded attempt against this cluster")
     report.add_argument("--format", choices=("json", "markdown"), default="json")
     report.add_argument("--engine-evidence", type=Path)
+    report.add_argument("--observations", type=Path, help="recompute from original standalone thinking measurements")
     for command in (ingest, report, replay, capture):
         command.add_argument("--out", type=Path, help="also write a new file, never replace saved evidence")
     comparison = commands.add_parser("compare", help="compare two endpoint reports offline without sending requests")
@@ -206,7 +209,7 @@ def _saved_plan(args, service: ServiceAccess) -> dict:
         raise ConfigError("plan_override_invalid", "--plan cannot be combined with model/select/repeat/timeout overrides")
     plan = load_plan(args.plan)
     verify_plan(plan, service)
-    check_output_budget(plan, args.max_output_tokens)
+    check_output_budget(plan, args.max_output_tokens, require_hard=args.require_hard_output_budget)
     if args.max_requests is not None and args.max_requests > plan["execution"]["max_requests"]:
         raise ConfigError("plan_override_invalid", "request ceiling cannot exceed the reviewed plan")
     return plan
@@ -244,7 +247,7 @@ def _summary(plan: dict) -> str:
     c = plan["contract"]
     lines = [f"Model: {plan['model']} ({plan['profile_status']})",
              f"Contract: {c['vendor']}/{c['release']} @ {c['revision']} | {c['protocol']} | {c['sha256']}",
-             f"Cases: {len(plan['cases'])}; requests: {plan['request_budget']}; output-token ceiling: {plan['max_output_tokens_budget']}",
+             f"Cases: {len(plan['cases'])}; requests: {plan['request_budget']}; planned output tokens: {plan['max_output_tokens_budget']}",
              f"Repeat: {plan['repeat']}; concurrency: {plan['concurrency']}; retries: {plan['retries']}",
              "Target-bound executable plan." if plan["executable"] else "Not executable: bind a target and resolve unknown requirements.",
              f"Request ceiling: {plan['execution']['max_requests']}; opt-in cases: {len(plan['opt_in_cases'])}",
@@ -253,6 +256,8 @@ def _summary(plan: dict) -> str:
     lines.append(f"Output budget: {budget['explicit_tokens']} explicit + {budget['default_tokens']} estimated from defaults")
     ceiling = plan["execution"].get("max_output_tokens")
     lines.append(f"Output ceiling: {ceiling if ceiling is not None else 'unspecified'}")
+    if plan["execution"].get("require_hard_output_budget"):
+        lines.append("Explicit output caps required for all requests.")
     if names := plan["selection"]["requested_items"]:
         lines.append(f"Requested requirements ({len(names)}): " + ", ".join(names))
     if budget["default_cases"]:
@@ -315,7 +320,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 text = json_text(output)
             else:
                 output = review(run, args.gateway_evidence, args.thinking_verification, args.expect_cluster,
-                                engine=args.engine_evidence)
+                                engine=args.engine_evidence, observations=args.observations)
                 text = markdown(output) if args.format == "markdown" else json_text(output)
             if args.out:
                 with args.out.open("x", encoding="utf-8") as destination:
@@ -400,6 +405,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                           "warning": "New plan, not permission or retry. Review remaining budget. Different repeat/spec/coverage is not comparable; use compare --scope candidate only for explicit subset retests."}
             plan = create_plan(model=model, selectors=args.select, filters=args.filter, excludes=args.exclude, repeat=args.repeat if args.repeat is not None else 1,
                                service=service, max_requests=args.max_requests, max_output_tokens=args.max_output_tokens,
+                               require_hard_output_budget=args.require_hard_output_budget,
                                timeout=args.timeout, retest=retest)
             if args.format == "catalog":
                 output = catalog_view(plan)
@@ -426,6 +432,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             else:
                 plan = create_plan(model=_selected_model(args.model, access), selectors=args.select,
                                    max_output_tokens=args.max_output_tokens,
+                                   require_hard_output_budget=args.require_hard_output_budget,
                                    repeat=args.repeat if args.repeat is not None else 1,
                                    service=access, max_requests=args.max_requests if args.max_requests is not None else 32,
                                    timeout=args.timeout if args.timeout is not None else 120)
@@ -448,6 +455,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 access = ServiceAccess.load(args.service_access) if args.service_access else None
                 plan = create_plan(model=_selected_model(args.model, access), selectors=args.select, service=access,
                                    max_output_tokens=args.max_output_tokens,
+                                   require_hard_output_budget=args.require_hard_output_budget,
                                    max_requests=args.max_requests if args.max_requests is not None else 32)
                 if access:
                     secret = access.credential()
@@ -467,6 +475,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                       "max_output_tokens": (args.max_output_tokens if args.max_output_tokens is not None
                                             else plan["execution"].get("max_output_tokens")),
                       "output_budget": plan["output_budget"],
+                      "require_hard_output_budget": (args.require_hard_output_budget or
+                                                     plan["execution"].get("require_hard_output_budget", False)),
                       "unsupported": unsupported, "problems": problems, "endpoint_probe": False,
                       "access_checked": args.service_access is not None, "plan_sha256": plan["plan_sha256"]}
             validate_contract(output, "doctor.schema.json")

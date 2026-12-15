@@ -29,7 +29,7 @@ from .config import (
 from .contracts import SCHEMA_VERSION, issue, oracle_validator, validate_contract
 from .execution_plan import check_output_budget, verify_plan
 from .model_contract import load_profile
-from .item_rollup import item_summary
+from .item_rollup import item_summary, wire_status
 from .report_comparison import scenario_bindings, scenario_identity
 from .reporting import evidence_lines, summarize, summary_lines
 from .request_preparation import MAX_RESPONSE_BYTES, prepare_steps, token_parameter
@@ -916,9 +916,7 @@ def run_plan(plan: dict[str, Any], service: ServiceAccess, *, max_requests: int,
         # Bind the redacted receipt, including correlation headers, to this run.
         result["evidence_sha256"] = save(evidence_name, evidence)
         results.append(result)
-    statuses = {result["status"] for result in results}
-    status = next((value for value in ("service_invalid", "execution_invalid", "failed") if value in statuses), None)
-    status = status or ("incomplete" if statuses & {"inconclusive", "unsupported", "contract_unknown", "not_run"} else "observed" if "observed" in statuses else "passed")
+    status = wire_status(results)
     documents = plan.get("documents") or []
     rollup = None
     if documents:

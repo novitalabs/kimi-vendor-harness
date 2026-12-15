@@ -104,8 +104,13 @@ def _selection(cases: list[dict], documents: list[dict], profile: dict, selector
     return selected, intent
 
 
-def check_output_budget(plan: dict, limit: int | None) -> None:
-    """A local planning ceiling. A default-limit probe still depends on the server."""
+def check_output_budget(plan: dict, limit: int | None, *, require_hard: bool = False) -> None:
+    """A caller may tighten a frozen budget, never silently rely on an estimated server default."""
+    if require_hard or plan.get("execution", {}).get("require_hard_output_budget"):
+        budget = plan["output_budget"]
+        if budget["default_cases"] or budget["default_tokens"]:
+            raise ConfigError("output_budget_unbounded", "explicit output limits required for every request",
+                              path=["output_budget", "default_cases"], actual=budget["default_cases"])
     if limit is None:
         return
     if type(limit) is not int or limit < 0:
@@ -121,20 +126,21 @@ def check_output_budget(plan: dict, limit: int | None) -> None:
 def create_plan(*, model: str, selectors: list[str] | None = None,
                 filters: list[str] | None = None, excludes: list[str] | None = None, repeat: int = 1,
                 service: ServiceAccess | None = None, max_requests: int = 32, timeout: float = 120,
-                max_output_tokens: int | None = None,
+                max_output_tokens: int | None = None, require_hard_output_budget: bool = False,
                 root: Path | None = None, retest: dict | None = None) -> dict:
     root = (root or workspace_root()).resolve()
     cases = load_cases(root, model=model)
     documents = req.load_documents(model, root=root)
     selected, selection = _selection(cases, documents, load_profile(model, root), selectors, filters, excludes)
-    return _freeze(selected, selection=selection, max_output_tokens=max_output_tokens, model=model, repeat=repeat, service=service,
+    return _freeze(selected, selection=selection, max_output_tokens=max_output_tokens, model=model,
+                   repeat=repeat, service=service, require_hard_output_budget=require_hard_output_budget,
                    max_requests=max_requests, timeout=timeout, root=root, retest=retest)[0]
 
 
 def _freeze(cases: list[dict], *, model: str, repeat: int, service: ServiceAccess | None,
             max_requests: int, timeout: float, root: Path, retest: dict | None = None,
             selection: dict | None = None, max_output_tokens: int | None = None,
-            archived_execution: dict | None = None) -> tuple[dict, list]:
+            archived_execution: dict | None = None, require_hard_output_budget: bool = False) -> tuple[dict, list]:
     # Hash before and after resolving fixtures so the plan never approves mixed bytes.
     before = _inputs(cases, model, root)
     producer = producer_identity(root)
@@ -142,7 +148,7 @@ def _freeze(cases: list[dict], *, model: str, repeat: int, service: ServiceAcces
     if any(case["id"] not in current_cases or current_cases[case["id"]] != case for case in cases):
         raise ConfigError("plan_drift", "selected case snapshots changed before freezing; create a new plan")
     plan = build_plan(cases, model=model, repeat=repeat, root=root)
-    check_output_budget(plan, max_output_tokens)
+    check_output_budget(plan, max_output_tokens, require_hard=require_hard_output_budget)
     plan["selection"] = selection or {"select": [c["id"] for c in cases], "filter": [], "exclude": [], "requested_items": []}
     if service is not None and service.model_family != model:
         raise ConfigError("model_mismatch", "service model_family does not match plan")
@@ -151,6 +157,8 @@ def _freeze(cases: list[dict], *, model: str, repeat: int, service: ServiceAcces
     config = archived_execution or execution_config(max_requests=max_requests, timeout=timeout, protocol=protocol)
     if archived_execution is None:
         config["max_output_tokens"] = max_output_tokens
+        if require_hard_output_budget:
+            config["require_hard_output_budget"] = True
     if service is not None and protocol is not None:
         protocol.validate_target(service.think_mode, plan["contract_authority"], cases)
     if service is not None and plan["request_budget"] > max_requests:
@@ -231,6 +239,7 @@ def _verify(plan: dict, service: ServiceAccess, root: Path | None, *, archived: 
                                     selection=selection, max_output_tokens=plan["execution"].get("max_output_tokens"),
                                     service=service, root=root, max_requests=plan["execution"]["max_requests"],
                                     timeout=plan["execution"]["timeout_seconds"], retest=plan["retest"],
+                                    require_hard_output_budget=plan["execution"].get("require_hard_output_budget", False),
                                     archived_execution=plan["execution"] if archived else None)
         if current != plan:
             raise ConfigError("plan_drift", "frozen requests, assertions, applicability or execution configuration changed; create a new plan")

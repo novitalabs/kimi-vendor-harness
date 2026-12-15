@@ -18,7 +18,9 @@
     "records":{"type":"array","items":{"type":"object","additionalProperties":false,
       "required":["ordinal","trace_id","case","client","client_status","receipt_sha256","wire_verdict","request_sha256","required_fields","missing","gateway","capture_index"],
       "properties":{
-        "ordinal":{"type":"integer","minimum":1},"case":{"type":"string"},"trace_id":{"$ref":"#/$defs/id"},
+        "ordinal":{"type":"integer","minimum":1},"case":{"type":"string"},"trace_id":{"oneOf":[{"type":"null"},{"$ref":"#/$defs/id"}]},
+        "missing_reason":{"enum":["trace_id_missing","gateway_event_missing","no_successful_upstream",
+            "upstream_id_missing","ambiguous_attempt","upstream_model_missing","engine_capture_missing","engine_field_missing"]},
         "client":{"$ref":"engine-capture.schema.json#/$defs/controls"},
         "client_status":{"const":200},"wire_verdict":{"enum":["passed","observed"]},
         "receipt_sha256":{"$ref":"#/$defs/hash"},"changed_controls":{"$ref":"#/$defs/names"},

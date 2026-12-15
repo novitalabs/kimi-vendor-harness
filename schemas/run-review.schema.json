@@ -45,6 +45,7 @@
       "required":["source","statuses","missing_requests","missing_fields"],
       "properties":{
         "source":{"enum":[null,"model_input","loopback"]},
+        "verification":{"enum":["recomputed","reference_only"]},
         "statuses":{"type":"object","additionalProperties":{"enum":["passed","failed","incomplete"]}},
         "missing_requests":{"$ref":"#/$defs/count"},"missing_fields":{"$ref":"#/$defs/count"}
       }
