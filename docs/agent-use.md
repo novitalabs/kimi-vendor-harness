@@ -18,6 +18,7 @@ describe the deployment. Never pick a contract by guessing from an alias.
 | Which vendor suite owns this row? | [External entries and KVV](#external-entries-and-kvv) | Preview is local. Executing a suite has its own cost |
 | Which gateway attempts correspond to this run? | [Import a redacted export and review the run](gateway-evidence.md) | None |
 | How did the frontend process these requests? | [Replay a pinned frontend or join actual model measurements](engine-evidence.md) | Offline with a local adapter |
+| Can I sign off the engineering scope? | [Recompute verdicts, inspect blockers and check deployment identity](acceptance-review.md) | None |
 | Did the result change? | [Compare and retest](#compare-and-retest) | Comparison and planning are local |
 
 ## Find the row
@@ -144,8 +145,12 @@ The optional `--max-output-tokens` ceiling applies at planning, doctor and
 execution. It counts each requested candidate and repetition. Inspect
 `output_budget.explicit_tokens` and `output_budget.default_tokens`. The latter
 depends on the contract's server default and cannot force a hard wire limit.
-If an execution must be strictly bounded, exclude `output_budget.default_cases`
-and review the revised coverage. Frozen limits can only be lowered, and the
+Use `--require-hard-output-budget` on `plan`, `doctor` or `run` when every
+request must have an explicit output cap. A strict plan pins that choice.
+A strict doctor or execution may also tighten a pre-existing plan.
+`output_budget_unbounded` lists the default-limit cases. Preserve
+default-value probes intact or exclude them and review the revised coverage.
+Explicit caps bound the requests the client sends. The endpoint must honor them. Frozen limits can only be lowered, and the
 whole selection must still fit. Rejection occurs before endpoint calls.
 
 The execution token field is the default. An individual step may omit it
@@ -191,6 +196,14 @@ Expect `exercise_passed` with endpoint verdict `failed` and code
 `tool_name_undeclared`. The example succeeds by detecting the planted fault.
 
 ## Read a wire report
+
+The [acceptance review](acceptance-review.md) rechecks report totals, case
+and item gates, deployment identity and evidence completeness. It preserves
+the original run. Choose `--gate engineering` or `--gate acceptance` for a
+strict decision. Inspect `acceptance.measurements.known` before interpreting
+a count. New plans freeze the field list under `measurement_requirements`.
+The denominator comes from eligible HTTP receipts, including those with
+no usable trace.
 
 Start with `plan_sha256`, `target`, `engine`, `actual_requests`,
 `planned_requests`, `stop_reason` and `status`. Read `results[]` per
@@ -344,6 +357,12 @@ provenance cannot establish a pass.
 
 ## Compare and retest
 
+Use [`--retest-from-review`](acceptance-review.md#plan-a-retest-without-traffic)
+for a combined review. It validates the original run and every supplied
+file, preserves multi-step cases and selects both wire failures and
+supported model-input mismatches. Keep the original `--failed-from` path
+for a wire-only retest.
+
 Use `$BASELINE` and `$CANDIDATE` for saved endpoint reports. Compare all
 cases by default. Use the second command only for an intentional subset.
 
@@ -429,5 +448,7 @@ requires reconciliation before retry. Never assume zero cost.
 | `gateway_evidence` | 1 | `gateway-evidence.schema.json` |
 | `engine_replay` | 1 | `engine-replay.schema.json` |
 | `engine_evidence` | 1 | `engine-evidence.schema.json` |
+| `deployment_evidence` (input) | 1 | [deployment-evidence.schema.json](../schemas/deployment-evidence.schema.json) |
+| `platform_evidence` (input) | 1 | [platform-evidence.schema.json](../schemas/platform-evidence.schema.json) |
 | `run_review` | 1 | `run-review.schema.json` |
 | `error` | 1 | `error.schema.json` |

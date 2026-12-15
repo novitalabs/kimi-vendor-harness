@@ -10,9 +10,30 @@
     "plan_sha256":{"$ref":"#/$defs/hash"},"report_sha256":{"$ref":"#/$defs/hash"},
     "records":{"type":"array","items":{"$ref":"#/$defs/event"}}
   },
+  "if":{"properties":{"source":{"const":"model_input"}}},
+  "then":{"properties":{"records":{"items":{"not":{"required":["routing"]}}}}},
   "$defs":{
     "id":{"$ref":"gateway-evidence.schema.json#/$defs/id"},
     "hash":{"$ref":"engine-probe.schema.json#/$defs/hash"},
+    "leg":{
+      "type":"object","additionalProperties":false,
+      "required":["attempt","status","pod_uid","runtime_id","external_id","engine_request_id","sent_sha256","received_sha256"],
+      "properties":{
+        "attempt":{"type":"integer","minimum":1},"status":{"type":"integer","minimum":200,"maximum":599},
+        "pod_uid":{"$ref":"#/$defs/id"},"runtime_id":{"$ref":"#/$defs/id"},
+        "external_id":{"$ref":"#/$defs/id"},"engine_request_id":{"$ref":"#/$defs/id"},
+        "sent_sha256":{"$ref":"#/$defs/hash"},"received_sha256":{"$ref":"#/$defs/hash"},
+        "observed":{"$ref":"engine-probe.schema.json#/$defs/fields"}
+      }
+    },
+    "routing":{
+      "type":"object","additionalProperties":false,
+      "required":["mode","proxy_ingress_sha256","prefill","decode"],
+      "properties":{
+        "mode":{"enum":["pd","skip_prefill"]},"proxy_ingress_sha256":{"$ref":"#/$defs/hash"},
+        "prefill":{"type":"array","items":{"$ref":"#/$defs/leg"}},"decode":{"$ref":"#/$defs/leg"}
+      }
+    },
     "event":{
       "type":"object","additionalProperties":false,
       "required":["engine_request_id","model","attempt","observed"],
@@ -22,7 +43,7 @@
         "attempt":{"type":"integer","minimum":1},
         "trace_id":{"$ref":"#/$defs/id"},"upstream_request_id":{"$ref":"#/$defs/id"},
         "upstream_completion_id":{"$ref":"#/$defs/id"},"request_sha256":{"$ref":"#/$defs/hash"},
-        "ingress_sha256":{"$ref":"#/$defs/hash"},
+        "ingress_sha256":{"$ref":"#/$defs/hash"},"routing":{"$ref":"#/$defs/routing"},
         "ingress":{"$ref":"#/$defs/controls"},
         "frontend":{"type":"object","additionalProperties":false,"minProperties":1,"properties":{
           "normalized_effort":{"$ref":"engine-probe.schema.json#/$defs/effort"},

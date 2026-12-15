@@ -55,7 +55,11 @@ describes the model, protocol and deployment boundaries.
   `--execute`, a request ceiling and no implicit retries. Use contract-defined
   `group:` selectors for reviewed sets. Freeze the approved aggregate output
   budget with `--max-output-tokens` and check for server-default estimates.
-  Gateway and engine evidence are offline and cannot change a stored endpoint verdict.
+  Use `--require-hard-output-budget` to reject estimates before any traffic.
+  Gateway, deployment, platform and engine evidence are offline. Preserve the
+  stored endpoint verdict. See [acceptance review](docs/acceptance-review.md)
+  for strict gates and `plan --retest-from-review`. Keep missing measurements
+  in the denominator. Only verified mismatches can add a model-input retest.
   Source replay is diagnostic. Only trace-bound measurements may enter thinking verification.
   Keep synthetic loopback and actual model input explicitly labeled.
 - Separate endpoint cases, parser adapter vectors and harness-local unit tests.

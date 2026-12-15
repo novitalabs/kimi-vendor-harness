@@ -13,6 +13,14 @@ The current release establishes v1 as the baseline for every versioned
 harness file. Keep the original bytes of historical plans and receipts.
 Editing a version number invalidates their integrity checks.
 
+- New v1 plans freeze eligible model-input field names and optionally require
+  an explicit cap for every request. Recreate plans after this update.
+  For the known v1 producers at `1c7e27b`, `ab4d0a9` and `eac66f2`,
+  old item gates excluded rows without registered witnesses. The reader
+  uses the frozen producer fingerprint to reproduce those totals and
+  checks the current review obligations separately. Supplied historical
+  verifications remain reference material. A newly generated engine import
+  identifies its comparison contract. Never copy observed values between runs.
 - The reader recognizes archived plan formats 5 and 6 for inspection.
   Regenerate the plan with the current checkout before execution or replay.
 - Archived endpoint report formats 4 and 5 remain readable. Compare only

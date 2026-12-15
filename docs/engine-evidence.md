@@ -96,6 +96,15 @@ Without a capture the result is incomplete. `records` identifies successful
 or observation-only wire units that require model-side measurements. Each
 record has the receipt ordinal, trace, required fields, client controls,
 canonical request hash and the final eligible gateway identifiers.
+Every eligible HTTP receipt remains in the denominator even if the
+response has no usable trace. For a missing trace, the row retains its
+request ordinal and a null `trace_id`. No measurement can bind to that
+row. The `missing_reason` distinguishes missing traces, gateway events,
+unsuccessful upstream attempts, missing or ambiguous identifiers, missing
+models, absent captures and partial field sets. Use `report` to view
+`acceptance.measurements.by_field` and `reasons`. A count of fields and
+a count of requests use different units.
+
 Gateway-only responses, rejected requests and earlier attempts cannot supply
 measurements. Never backfill values from the client, gateway, source replay,
 expected controls or model self-reports.
@@ -184,3 +193,25 @@ python examples/vllm-k31/loopback.py --adapter "$ADAPTER" \
 Inspect `engine.json`, `thinking.json` and `review.md` in the output
 directory. The exercise retains all mismatches and labels the capture
 `loopback`. Script completion only establishes that the diagnostic flow ran.
+
+
+## Synthetic PD routing
+
+The optional `records[].routing` field in the
+[capture schema](../schemas/engine-capture.schema.json) exercises
+`loopback` fixtures only. Use `pd` with an ordered list of prefill attempts
+or `skip_prefill` with an empty list. A direct request has no routing block.
+The gateway attempt and the proxy's prefill attempts have independent
+numbering. The last prefill must succeed. Only that attempt may supply
+control observations, and they must agree with all corresponding measured
+Decode controls.
+
+The synthetic proxy ingress digest matches the gateway outbound digest.
+Each dispatched digest must match the corresponding engine ingress.
+The successful decode digest and engine ID match the main event. The
+replicas may share an external ID but must agree on runtime identity.
+The [offline test](../tests/integration/test_thinking_verification.py)
+covers retry, prefill bypass, body changes, inconsistent controls and
+duplicate successes. No production capture may use the fixture extension.
+The direct digest check for `model_input` remains mandatory when an
+outbound digest is present.

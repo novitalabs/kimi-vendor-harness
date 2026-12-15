@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "platform-evidence.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "kind",
+    "plan_sha256",
+    "report_sha256",
+    "source",
+    "cluster",
+    "runtime_id",
+    "served_model",
+    "gateway_sha256",
+    "artifact_sha256",
+    "records"
+  ],
+  "properties": {
+    "schema_version": {"const":1},
+    "kind": {"const":"platform_evidence"},
+    "plan_sha256": {"$ref":"#/$defs/hash"},
+    "report_sha256": {"$ref":"#/$defs/hash"},
+    "source": {"enum":["platform","loopback"]},
+    "cluster": {"$ref":"#/$defs/id"},
+    "runtime_id": {"$ref":"#/$defs/id"},
+    "served_model": {"$ref":"#/$defs/id"},
+    "gateway_sha256": {"$ref":"#/$defs/hash"},
+    "artifact_sha256": {"$ref":"#/$defs/hash"},
+    "metering_models": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text_chat","image_chat","text_claw","image_claw"],
+      "properties": {
+        "text_chat": {"$ref":"#/$defs/id"},
+        "image_chat": {"$ref":"#/$defs/id"},
+        "text_claw": {"$ref":"#/$defs/id"},
+        "image_claw": {"$ref":"#/$defs/id"}
+      }
+    },
+    "records": {"type":"array","items":{"$ref":"#/$defs/record"},"minItems":1}
+  },
+  "$defs": {
+    "id": {"$ref":"gateway-evidence.schema.json#/$defs/id"},
+    "hash": {"$ref":"gateway-evidence.schema.json#/$defs/hash"},
+    "trace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gateway_trace_id","server_trace_id","gateway_span_id","server_parent_span_id","server_span_id"],
+      "properties": {
+        "gateway_trace_id": {"type":"string","pattern":"^(?!0+$)[0-9a-f]{32}$"},
+        "server_trace_id": {"type":"string","pattern":"^(?!0+$)[0-9a-f]{32}$"},
+        "gateway_span_id": {"type":"string","pattern":"^(?!0+$)[0-9a-f]{16}$"},
+        "server_parent_span_id": {"type":"string","pattern":"^(?!0+$)[0-9a-f]{16}$"},
+        "server_span_id": {"type":"string","pattern":"^(?!0+$)[0-9a-f]{16}$"}
+      }
+    },
+    "usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["category","model_id","input_tokens","output_tokens"],
+      "properties": {
+        "category": {"enum":["text_chat","image_chat","text_claw","image_claw"]},
+        "model_id": {"$ref":"#/$defs/id"},
+        "input_tokens": {"type":"integer","minimum":0},
+        "output_tokens": {"type":"integer","minimum":0}
+      }
+    },
+    "record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["trace_id","request_sha256","attempt"],
+      "properties": {
+        "trace_id": {"$ref":"#/$defs/id"},
+        "request_sha256": {"$ref":"#/$defs/hash"},
+        "attempt": {"type":"integer","minimum":1},
+        "upstream_completion_id": {"$ref":"#/$defs/id"},
+        "upstream_request_id": {"$ref":"#/$defs/id"},
+        "otel": {"$ref":"#/$defs/trace"},
+        "usage": {"$ref":"#/$defs/usage"},
+        "finish_reason": {"$ref":"#/$defs/id"}
+      },
+      "allOf": [
+        {"anyOf":[{"required":["upstream_completion_id"]},{"required":["upstream_request_id"]}]},
+        {"anyOf":[{"required":["otel"]},{"required":["usage"]},{"required":["finish_reason"]}]}
+      ]
+    }
+  }
+}

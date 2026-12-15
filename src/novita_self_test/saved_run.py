@@ -9,7 +9,7 @@ from .config import (ConfigError, ServiceAccess, canonical_hash, find_secret, re
                      strict_json, workspace_root)
 from .contracts import SCHEMA_VERSION, validate_contract
 from .execution_plan import load_plan
-from .item_rollup import item_gate, item_verdict, wire_status
+from .item_rollup import item_gate, item_verdict
 from .reporting import summarize
 from .target_contract import gate_summary
 from .report_comparison import load_report
@@ -62,6 +62,8 @@ class Receipt:
     usage: dict
     coordinate: tuple
     controls: dict
+    started_at: str | None = None
+    ended_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -71,6 +73,20 @@ class SavedRun:
     report_sha256: str
     receipts: list[Receipt]
     directory: Path
+
+    def measurement_requests(self, rules: dict | None = None) -> dict[int, list[str]]:
+        """Select the actual denominator independently of the availability of traces."""
+        if rules is None:
+            rules = {(row["case"], row["step"]): row["fields"]
+                     for row in self.plan.get("measurement_requirements", [])}
+        result = {}
+        for receipt in self.receipts:
+            case, _, _, step, _ = receipt.coordinate
+            wire = self.report["results"][receipt.ordinal - 1]
+            if (receipt.status == 200 and wire["status"] in {"passed", "observed"}
+                    and (case, step) in rules):
+                result[receipt.ordinal] = rules[case, step]
+        return result
 
     def by_trace(self, header: str) -> dict[str, Receipt]:
         index = {}
@@ -121,7 +137,6 @@ _WITNESS_ONLY_GATE = {
 
 def _verify_summaries(plan: dict, report: dict) -> None:
     results, items = report["results"], report["items"]
-    require(report["status"] == wire_status(results), "wire status differs from the recorded units")
     gate = gate_summary(plan["cases"], results, plan["repeat"], items)
     recorded = report["gate_summary"]
     require(all(recorded.get(k) == v for k, v in gate.items() if k != "scope"),
@@ -155,6 +170,8 @@ def read_run(directory: Path) -> SavedRun:
             "expected a matching v1 plan and report")
     units = {_coord(u): u for u in plan["units"]}
     require(len(units) == len(plan["units"]), "duplicate plan coordinates")
+    supported = [_coord(row) for row in report["results"] if row["status"] not in {"unsupported", "contract_unknown"}]
+    require(supported == list(units), "result order or coordinates differ from the frozen plan")
     pending = {c["id"] for c in plan["cases"] if c["missing_requirements"]}
     receipts = []
     for ordinal, result in enumerate(report["results"], 1):
@@ -194,8 +211,11 @@ def read_run(directory: Path) -> SavedRun:
         require(result["status"] != "not_run", "unexpected sent request")
         response = evidence["response"] or {}
         usage = response.get("usage")
+        timing = response.get("timing", {})
         receipts.append(Receipt(ordinal, evidence["request_sha256"], response.get("status"),
-                                response.get("headers") or {}, usage if isinstance(usage, dict) else {}, coord, request_controls(evidence["request"])))
+                                response.get("headers") or {}, usage if isinstance(usage, dict) else {},
+                                coord, request_controls(evidence["request"]),
+                                timing.get("started_at"), timing.get("ended_at")))
     require(not units and not pending and len(receipts) == report["actual_requests"], "incomplete run manifest")
     # Check the aggregate against the receipt-bound units, including shared rows.
     by_case = {}
@@ -206,6 +226,11 @@ def read_run(directory: Path) -> SavedRun:
     require(len(items) == len(report["items"]) and set(items) == {i["id"] for i in plan["items"]},
             "item set differs from plan")
     require(list(items) == [i["id"] for i in plan["items"]], "item order differs from plan")
+    suites = {s["suite"]: s for s in report["official_suites"]}
+    require(len(suites) == len(report["official_suites"]), "duplicate official suite summary")
+    relays = {name: {**s, "problems": [{"code": code} for code in s["problem_codes"]],
+                     "unfetched_lfs": s["has_unfetched_lfs"]} for name, s in suites.items()
+              if all(k in s for k in ("problem_codes", "has_unfetched_lfs", "exit_code", "executed"))}
     for raw_item in plan["items"]:
         actual = items[raw_item["id"]]
         require(all(actual.get(k) == raw_item.get(k) for k in
@@ -217,5 +242,13 @@ def read_run(directory: Path) -> SavedRun:
                         ("mandatory", "coverage", "entry", "witnesses", "missing_witnesses", "verdict"))
                     and all(actual.get(k) == computed.get(k) for k in ("aggregate_of", "other_assertions", "conflicts")),
                     "item verdict differs from the recorded units")
+        else:
+            name = (raw_item.get("method") or "").removeprefix("KVV:")
+            if name not in suites or name in relays:
+                computed = item_verdict(raw_item, by_case, set(by_case), relays)
+                require(all(actual.get(k) == computed.get(k) for k in ("verdict", "suite")),
+                        "external item disagrees with its recorded suite")
+            else:
+                require(actual["verdict"] != "passed", "legacy suite evidence cannot establish a pass")
     _verify_summaries(plan, report)
     return SavedRun(plan, report, report_hash, receipts, directory)

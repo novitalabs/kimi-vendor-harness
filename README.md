@@ -14,6 +14,7 @@ and its command is `kimi-harness`.
 | [Serving target](cases/service-access.example.json) | Bind the same contract to a particular endpoint, model alias, engine build and gateway. |
 | [Gateway evidence](docs/gateway-evidence.md) | Join redacted attempts to saved receipts and report routing, retry and error rewrite evidence offline. |
 | [Engine evidence](docs/engine-evidence.md) | Replay client JSON through a local frontend or link independent measurements to final Fusion attempts. |
+| [Acceptance review](docs/acceptance-review.md) | Recompute report totals, check deployment and platform evidence, then plan a scoped retest. |
 | [Evidence and verdicts](docs/agent-use.md#read-a-wire-report) | Retain redacted request receipts, assess each requirement and compare compatible runs. |
 
 **Kimi K3.1-Pro** (`kimi-k31-pro`) is the only reviewed model contract in v1.
@@ -196,7 +197,7 @@ can include skips or retries. Inspect `http` for observed response codes.
 | `contracts` | List model keys, releases, contract digests, protocols and bindings | None |
 | `gateway import` | Normalize a redacted Fusion export against archived v1 receipts | None |
 | `engine replay/import` | Inspect local source behavior or bind actual runtime controls to a run | None with a local adapter |
-| `report` | Review a saved run in JSON or Markdown, with optional gateway evidence | None |
+| `report` | Review a saved run with optional gateway, engine, deployment and platform evidence in JSON or Markdown | None |
 | `plan` | Select cases, inspect requirements and budgets, freeze a target | None |
 | `lint` | Validate all cases or exact files/ids with source locations | None |
 | `doctor` | Verify local configuration, credential env and saved plan | None |
@@ -228,7 +229,11 @@ execution; unbound plans are discovery-only. `run --plan` forbids model/select/
 repeat/timeout overrides. Request and output ceilings can only be tightened.
 `--max-output-tokens` bounds the aggregate planned cost across candidates
 and repetitions. See `output_budget.default_cases` for probes that depend
-on the server's default. Their planned costs are estimates. Changed code,
+on the server's default. Their planned costs are estimates. Add
+`--require-hard-output-budget` to `plan`, `doctor` or `run` to reject any
+step relying on those estimates. This leaves the original request unchanged.
+A frozen strict policy applies at execution even if the flag is omitted.
+Changed code,
 fixtures, profiles, wire configuration or public target identity need a new plan.
 Plan hashes detect drift, not authorization or live-backend identity.
 
@@ -294,6 +299,11 @@ is still a failure. Missing unit evidence prevents a fix claim. A verified
 suite regression counts even when the endpoint checks did not change.
 A service stop blocks `--failed-from` until a fresh scope is chosen.
 
+For model-input failures, use
+[`plan --retest-from-review`](docs/acceptance-review.md#plan-a-retest-without-traffic)
+with the same run directory and evidence. Missing evidence alone requires
+collection before another test is considered.
+
 ### Inspect a run without sending requests
 
 ```bash
@@ -301,6 +311,13 @@ kimi-harness report --run-dir "$RUN" --format markdown
 kimi-harness gateway import --run-dir "$RUN" --fusion "$EXTRACT" --out "$GATEWAY"
 kimi-harness report --run-dir "$RUN" --gateway-evidence "$GATEWAY"
 ```
+
+Use [`report --gate engineering`](docs/acceptance-review.md) to include
+all mandatory engineering rows. `--gate acceptance` also includes external
+obligations. The default `review` gate retains the recorded run scope.
+The current engineering registry has 47 wired rows, 11 partial rows and
+3 gaps. The 14 external entries remain separate. No service traffic is
+needed to inspect the evidence.
 
 See [gateway evidence](docs/gateway-evidence.md) for the redacted extract
 format, attempt numbering and optional cluster checks.

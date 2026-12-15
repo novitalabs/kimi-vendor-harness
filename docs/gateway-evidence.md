@@ -84,9 +84,12 @@ belong in normalized evidence.
 To include an existing [thinking verification](thinking-verification.md)
 in a review, supply `--thinking-verification "$THINKING"`. The view checks
 its contract, plan, wire rows and per-request trace and hash references.
-Its recorded statuses and missing fields are displayed separately. The
-input remains caller-supplied. Synthetic observations are labeled loopback.
-No model input is inferred from the gateway.
+A same-producer wire result is recomputed. For measured results, pass
+`--observations` or the linked engine and gateway files so the reviewer can
+rebuild the verification. An unverified standalone result is labeled
+`reference_only` and cannot decide acceptance. Synthetic observations are
+labeled loopback. No model input is inferred from the gateway. See
+[acceptance review](acceptance-review.md) for the strict gates.
 
 The [run review](../schemas/run-review.schema.json) includes
 `wire_status`, scope counts, problem codes and affected units, service
@@ -104,4 +107,7 @@ Include `upstream_model` and a unique `upstream_completion_id` or
 receipt hash continues to describe the body before the gateway. When the
 outbound digest is supplied the engine capture must include the same
 `ingress_sha256`. See [engine evidence](engine-evidence.md) for the
-independent normalization, rendering and sampling measurements.
+independent normalization, rendering and sampling measurements. A PD
+proxy can modify the body. Preserve the mismatch and collect separate
+hop receipts. Only [synthetic PD trials](engine-evidence.md#synthetic-pd-routing)
+can supply a rewritten route to the current importer.

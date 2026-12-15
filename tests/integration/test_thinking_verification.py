@@ -461,6 +461,11 @@ def test_review_recomputes_recorded_rollups(replay, section, capsys):
     assert main(["report", "--run-dir", str(run)]) == 2
     output = json.loads(capsys.readouterr().out)
     assert output["error"]["code"] == "run_evidence_invalid"
+    if section in {"status", "counts"}:
+        for args in (["compare", "--baseline", str(path), "--candidate", str(path)],
+                     ["plan", "--failed-from", str(path), "--repeat", "1"]):
+            assert main(args) == 2
+            assert json.loads(capsys.readouterr().out)["error"]["code"] == "run_evidence_invalid"
 
 
 def test_standalone_thinking_cannot_change_a_wire_review(replay, tmp_path, capsys):
@@ -529,3 +534,131 @@ def test_missing_trace_keeps_all_required_measurements(replay, linked_archive, t
     assert view["status"] == "incomplete"
     assert view["thinking"]["missing_fields"] == 8
     assert view["thinking"]["missing_requests"] == 1
+
+
+def test_retest_rebuilds_review_and_catches_input_only_failure(replay, linked_archive, tmp_path, capsys):
+    from novita_self_test.engine_evidence import import_engine
+
+    _, run, _ = replay
+    saved, gw, source = linked_archive
+    data = json.loads(source.read_bytes())
+    default = next(e for e in data["records"] if "n" in e["observed"])["observed"]
+    default["normalized_keep"] = {"present": False}
+    del default["top_p"]
+    engine = write_json(tmp_path / "joined.json", import_engine(saved, gw, write_json(tmp_path / "c.json", data)))
+    inputs = ["--run-dir", str(run), "--gateway-evidence", str(gw), "--engine-evidence", str(engine)]
+    path = tmp_path / "review.json"
+    assert main(["report", *inputs, "--out", str(path)]) == 1
+    view = json.loads(capsys.readouterr().out)
+    assessment = view["acceptance"]
+    assert view["wire_status"] == "observed" and assessment["diagnostic"]
+    assert assessment["engineering_status"] == "incomplete"
+    assert assessment["model_input_status"] == "diagnostic"
+    assert assessment["retest"]["wire_cases"] == []
+    assert assessment["retest"]["model_input_cases"] == ["共享-validate-01"]
+    assert assessment["retest"]["collect_evidence"] == ["共享-validate-01"]
+    assert assessment["measurements"]["reasons"] == {"engine_field_missing": 1}
+    assert assessment["measurements"]["missing_fields"] == 1
+    args = ["plan", "--retest-from-review", str(path), *inputs, "--repeat", "1"]
+    assert main(args) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert not plan["executable"] and plan["retest"]["diagnostic"]
+    assert plan["retest"]["case_ids"] == ["共享-validate-01"]
+    assert plan["retest"]["review_sha256"] == canonical_hash(view)
+    assert plan["request_budget"] == 1 and plan["max_output_tokens_budget"] == 1024
+    view["acceptance"]["retest"]["model_input_cases"] = ["工程验收58-01"]
+    write_json(path, view)
+    assert main(args) == 2
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "run_evidence_invalid"
+
+
+def test_review_retest_lists_missing_without_scheduling_more_traffic(replay, linked_archive, tmp_path, capsys):
+    from novita_self_test.engine_evidence import import_engine
+
+    _, run, _ = replay
+    saved, gw, _ = linked_archive
+    engine = write_json(tmp_path / "missing.json", import_engine(saved, gw, None))
+    files = ["--run-dir", str(run), "--gateway-evidence", str(gw), "--engine-evidence", str(engine)]
+    path = tmp_path / "view.json"
+    assert main(["report", *files, "--out", str(path)]) == 2
+    assessment = json.loads(capsys.readouterr().out)["acceptance"]
+    assert assessment["retest"]["collect_evidence"] and not assessment["retest"]["model_input_cases"]
+    assert main(["plan", *files, "--retest-from-review", str(path), "--repeat", "1"]) == 2
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "retest_empty"
+
+
+def test_synthetic_pd_routes_preserve_final_attempt_and_reject_ambiguous_rewrites(linked_archive, tmp_path):
+    from novita_self_test.config import ConfigError
+    from novita_self_test.engine_evidence import import_engine
+
+    saved, gateway, origin = linked_archive
+    capture = json.loads(origin.read_bytes())
+    event = next(r for r in capture["records"] if "n" in r["observed"])
+    decode = {"attempt": 1, "status": 200, "runtime_id": capture["runtime_id"], "pod_uid": "decode",
+              "external_id": event["upstream_completion_id"], "engine_request_id": event["engine_request_id"],
+              "sent_sha256": "d" * 64, "received_sha256": "d" * 64}
+    prefill = {**decode, "pod_uid": "prefill", "engine_request_id": "p-1",
+               "sent_sha256": "b" * 64, "received_sha256": "b" * 64}
+    route = {"mode": "skip_prefill", "proxy_ingress_sha256": event["ingress_sha256"], "decode": decode, "prefill": []}
+    event.update(ingress_sha256=decode["received_sha256"], routing=route)
+
+    def check(data):
+        return import_engine(saved, gateway, write_json(tmp_path / "pd.json", data))
+
+    assert check(capture)["status"] == "ready"
+    route["mode"] = "pd"
+    route["prefill"] = [{**prefill, "status": 503},
+                        {**prefill, "attempt": 2, "engine_request_id": "p-2", "observed": copy.deepcopy(event["observed"])}]
+    complete = check(capture)
+    assert complete["matched"] == complete["required"] == 28
+    assert complete["missing_fields"] == 0
+    for mutate in (
+        lambda d: d.update(mode="skip_prefill"),
+        lambda d: d.update(prefill=[]),
+        lambda d: d.update(proxy_ingress_sha256="a" * 64),
+        lambda d: d["prefill"][0].update(status=200),
+        lambda d: d["prefill"][1].update(attempt=3),
+        lambda d: d["prefill"][1].update(status=503),
+        lambda d: d["prefill"][1].update(runtime_id="other"),
+        lambda d: d["prefill"][1].update(received_sha256="a" * 64),
+        lambda d: d["prefill"][1]["observed"].update(rendered_channel="response"),
+        lambda d: d["decode"].update(external_id="other"),
+        lambda d: d["decode"].update(engine_request_id="other"),
+        lambda d: d["decode"].update(sent_sha256="f" * 64),
+    ):
+        changed = copy.deepcopy(capture)
+        mutate(next(e["routing"] for e in changed["records"] if "routing" in e))
+        with pytest.raises(ConfigError):
+            check(changed)
+    with pytest.raises(ConfigError):
+        check({**capture, "source": "model_input"})
+    del event["routing"]
+    with pytest.raises(ConfigError):
+        check(capture)  # Direct joins still require identical body digests.
+
+
+def test_wire_review_anticipates_obligations_before_engine_export(replay, capsys):
+    _, run, _ = replay
+    assert main(["report", "--run-dir", str(run)]) == 2
+    view = json.loads(capsys.readouterr().out)
+    assert view["wire_status"] == "observed"
+    summary = view["acceptance"]["measurements"]
+    assert summary["required_requests"] == summary["missing_requests"] == 28
+    assert summary["required_fields"] == summary["missing_fields"] == 57
+    assert summary["reasons"] == {"engine_evidence_not_supplied": 28}
+    assert summary["by_field"]["normalized_keep"] == 7
+    assert "共享-validate-01" in view["acceptance"]["retest"]["collect_evidence"]
+
+
+def test_retest_rejects_same_counts_with_different_upstream_ids(replay, linked_archive, tmp_path, capsys):
+    _, run, _ = replay
+    _, gateway, _ = linked_archive
+    before = tmp_path / "review.json"
+    assert main(["report", "--run-dir", str(run), "--gateway-evidence", str(gateway), "--out", str(before)]) == 2
+    assert json.loads(capsys.readouterr().out)["kind"] == "run_review"
+    other = json.loads(gateway.read_bytes())
+    other["records"][0]["upstream_request_id"] = "different-id"
+    alternate = write_json(tmp_path / "other-gateway.json", other)
+    assert main(["plan", "--run-dir", str(run), "--gateway-evidence", str(alternate),
+                 "--retest-from-review", str(before), "--repeat", "1"]) == 2
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "run_evidence_invalid"

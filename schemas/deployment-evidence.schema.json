@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "deployment-evidence.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "kind",
+    "plan_sha256",
+    "report_sha256",
+    "source",
+    "cluster",
+    "runtime_id",
+    "served_model",
+    "deployment_id",
+    "expected_replicas",
+    "before",
+    "after"
+  ],
+  "properties": {
+    "schema_version": {"const":1},
+    "kind": {"const":"deployment_evidence"},
+    "plan_sha256": {"$ref":"#/$defs/hash"},
+    "report_sha256": {"$ref":"#/$defs/hash"},
+    "source": {"enum":["platform","loopback"]},
+    "cluster": {"$ref":"#/$defs/id"},
+    "runtime_id": {"$ref":"#/$defs/id"},
+    "served_model": {"$ref":"#/$defs/id"},
+    "deployment_id": {"$ref":"#/$defs/id"},
+    "expected_replicas": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["engine"],
+          "properties": {"engine":{"type":"integer","minimum":1}}
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["prefill","decode"],
+          "properties": {"prefill":{"type":"integer","minimum":1},"decode":{"type":"integer","minimum":1}}
+        }
+      ]
+    },
+    "before": {"$ref":"#/$defs/snapshot"},
+    "after": {"$ref":"#/$defs/snapshot"},
+    "build": {"$ref":"#/$defs/build"}
+  },
+  "$defs": {
+    "id": {"$ref":"gateway-evidence.schema.json#/$defs/id"},
+    "hash": {"$ref":"gateway-evidence.schema.json#/$defs/hash"},
+    "digest": {"type":"string","pattern":"^sha256:[0-9a-f]{64}$"},
+    "replica": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role","uid","image_digest"],
+      "properties": {
+        "role": {"enum":["prefill","decode","engine"]},
+        "uid": {"$ref":"#/$defs/id"},
+        "image_digest": {"$ref":"#/$defs/digest"}
+      }
+    },
+    "snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["manifest_version","image_tag","replicas","observed_at"],
+      "properties": {
+        "observed_at": {"type":"string","minLength":20,"maxLength":45},
+        "manifest_version": {"type":"integer","minimum":1},
+        "image_tag": {"$ref":"#/$defs/id"},
+        "replicas": {"type":"array","items":{"$ref":"#/$defs/replica"},"minItems":1},
+        "gateway_revision": {"$ref":"#/$defs/id"},
+        "epp_digest": {"$ref":"#/$defs/digest"},
+        "sidecar_digest": {"$ref":"#/$defs/digest"},
+        "model_sha256": {"$ref":"#/$defs/hash"},
+        "tokenizer_sha256": {"$ref":"#/$defs/hash"},
+        "template_sha256": {"$ref":"#/$defs/hash"}
+      }
+    },
+    "build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repo","revision","image_digest","binary_sha256","provenance_sha256"],
+      "properties": {
+        "repo": {"$ref":"#/$defs/id"},
+        "revision": {"type":"string","pattern":"^[0-9a-f]{40}$"},
+        "image_digest": {"$ref":"#/$defs/digest"},
+        "binary_sha256": {"$ref":"#/$defs/hash"},
+        "provenance_sha256": {"$ref":"#/$defs/hash"}
+      }
+    }
+  }
+}

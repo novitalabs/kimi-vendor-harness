@@ -777,6 +777,9 @@ def _suite_row(report: dict[str, Any]) -> dict[str, Any]:
             "official": report.get("official"), "collected": report.get("collected"),
             "comparable": report.get("comparable"), "match": report.get("match"),
             "breakdown": report.get("breakdown"),
+            "executed": bool(report.get("executed")), "exit_code": report.get("exit_code"),
+            "has_unfetched_lfs": bool(report.get("unfetched_lfs")),
+            "problem_codes": sorted({x["code"] for x in report.get("problems", [])}),
             **{key: report[key] for key in ("baseline", "baseline_state", "baseline_match", "pytest_status", "k3_workers",
                                           "focus", "http", "collection", "inputs", "environment", "parameter_matrix") if key in report},
             **({"provenance": report["provenance"]} if report.get("provenance") else {})}

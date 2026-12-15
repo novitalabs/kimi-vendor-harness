@@ -115,3 +115,76 @@ def test_hard_output_budget_fails_before_dispatch_and_survives_freeze(local, tmp
     assert doctor["require_hard_output_budget"] and doctor["output_budget"]["default_tokens"] == 0
     assert cli(2, "doctor", "--plan", path, "--service-access", access, "--max-output-tokens", "1023")[
         "error"]["code"] == "output_budget_exceeded"
+
+
+def test_platform_and_deployment_cli_preserve_wire_and_block_unmeasured_acceptance(local, tmp_path, monkeypatch):
+    import hashlib
+    from novita_self_test.config import canonical_hash
+
+    cli, access = local
+    digest = "sha256:" + "a" * 64
+    runtime = "fixture@" + digest
+    service = json.loads(access.read_bytes())
+    service.update(runtime_id=runtime, deployment_id="site/service/68", gateway="test")
+    access.write_text(json.dumps(service))
+
+    def success(self, request, **kwargs):
+        payload = {"model": "fixture", "id": "sample", "object": "chat.completion", "created": 1,
+                   "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+                   "choices": [{"index": 0, "message": {"role": "assistant", "content": "OK",
+                                                      "reasoning_content": "example"}, "finish_reason": "stop"}]}
+        raw = json.dumps(payload)
+        reply = parse_reply(200, raw, stream=False, headers={"x-trace-id": "sample"})
+        reply.raw_bytes_sha256 = hashlib.sha256(raw.encode()).hexdigest()
+        return reply
+
+    monkeypatch.setattr(CapabilityClient, "call", success)
+    report = cli(0, "run", "--execute", "--select", "共享-validate-01", "--service-access", access)
+    monkeypatch.setattr(CapabilityClient, "call", lambda *a, **kw: pytest.fail("unexpected traffic in review"))
+    run = Path(report["run_dir"])
+    info = ["--run-dir", run]
+    original = (run / "report.json").read_bytes()
+    client = json.loads((run / report["results"][0]["evidence"]).read_bytes())
+    keys = {"trace_id": "sample", "request_sha256": client["request_sha256"],
+            "upstream_completion_id": "up-test", "attempt": 1}
+
+    def save(name, data):
+        path = tmp_path / name
+        path.write_text(json.dumps(data))
+        return path
+
+    raw = save("fusion.json", {"records": [{**keys, "upstream_status": 200, "client_status": 200,
+                                            "input_tokens": 10, "output_tokens": 5,
+                                            "inference_cluster_id": "site", "upstream_model": "fixture"}]})
+    gw = tmp_path / "gateway.json"
+    gateway = cli(0, "gateway", "import", *info, "--fusion", raw, "--out", gw)
+    common = {"schema_version": 1, "source": "loopback", "cluster": "site", "runtime_id": runtime,
+              "served_model": "fixture", "plan_sha256": report["plan_sha256"], "report_sha256": gateway["report_sha256"]}
+    snapshot = {"observed_at": "2026-12-15T00:00:00Z", "manifest_version": 68, "image_tag": "fixture:a",
+                "replicas": [{"role": "engine", "uid": "p1", "image_digest": digest}]}
+    deployment = {**common, "kind": "deployment_evidence", "deployment_id": service["deployment_id"],
+                  "expected_replicas": {"engine": 1}, "before": snapshot,
+                  "after": {**snapshot, "observed_at": "2026-12-15T00:01:00Z"}}
+    platform = {**common, "kind": "platform_evidence", "gateway_sha256": canonical_hash(gateway),
+                "artifact_sha256": "a" * 64, "metering_models": {k: k for k in (
+                    "text_chat", "image_chat", "text_claw", "image_claw")},
+                "records": [{**keys, "usage": {"category": "text_chat", "model_id": "text_chat",
+                                               "input_tokens": 10, "output_tokens": 5},
+                             "otel": {"gateway_trace_id": "a" * 32, "server_trace_id": "a" * 32,
+                                      "gateway_span_id": "b" * 16, "server_parent_span_id": "b" * 16,
+                                      "server_span_id": "c" * 16}}]}
+    args = ["report", *info, "--gateway-evidence", gw, "--deployment-evidence", save("dep.json", deployment),
+            "--platform-evidence", save("platform.json", platform)]
+    view = cli(0, *args)
+    assert view["wire_status"] == "passed"
+    assert view["evidence_sha256"]["gateway"] == canonical_hash(gateway)
+    assert view["acceptance"]["diagnostic"]
+    assert view["deployment"]["source_link"] == "unconfirmed"
+    assert view["platform"]["items"]["工程验收6"]["coverage"] == "partial"
+    for gate in ("engineering", "acceptance"):
+        strict = cli(2, *args, "--gate", gate)
+        assert strict["status"] == "incomplete" and strict["wire_status"] == "passed"
+        assert {"工程验收5", "工程验收6", "工程验收44"} <= set(strict["acceptance"]["blockers"])
+    save("dep.json", {**deployment, "after": {**deployment["after"], "manifest_version": 69}})
+    assert cli(2, *args)["error"]["code"] == "run_evidence_invalid"
+    assert (run / "report.json").read_bytes() == original

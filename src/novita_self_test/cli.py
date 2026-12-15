@@ -21,7 +21,7 @@ from .item_entry import render_entry
 from .requirements import validate_report as validate_requirements
 from .thinking_verification import verify_thinking
 from .gateway import TRACE_HEADERS, import_fusion
-from .saved_run import read_run
+from .saved_run import read_object, read_run, require
 from .run_review import review, markdown
 from .model_contract import DEFAULT_MODEL, catalog as contract_catalog, check_key, contract_reads, identity, load_profile
 from .report_comparison import compare, load_report, failed_ids
@@ -47,8 +47,11 @@ def parser() -> argparse.ArgumentParser:
     plan.add_argument("--select", action="append", help="union of ids, paths, globs or group:/item:/tag:/component:/role:/stage: selectors")
     plan.add_argument("--filter", action="append", help="AND refinement of the selected union")
     plan.add_argument("--exclude", action="append", help="subtract matching cases")
-    plan.add_argument("--failed-from", type=Path, help="replan whole failed/inconclusive/not-run scenarios from a previous report; no automatic execution")
-    plan.add_argument("--repeat", type=int, help="default 1; required explicitly with --failed-from")
+    retest = plan.add_mutually_exclusive_group()
+    retest.add_argument("--failed-from", type=Path, help="replan failed or unfinished wire cases")
+    retest.add_argument("--retest-from-review", type=Path, help="rebuild a review and replan wire and measured failures")
+    plan.add_argument("--run-dir", type=Path, help="original receipts for --retest-from-review")
+    plan.add_argument("--repeat", type=int, help="default 1; required explicitly for a retest")
     plan.add_argument("--format", choices=("json", "summary", "catalog", "items"), default="json")
     plan.add_argument("--out", type=Path)
     plan.add_argument("--service-access", type=Path, help="bind a public target identity to make the plan executable")
@@ -180,12 +183,17 @@ def parser() -> argparse.ArgumentParser:
     ingest.add_argument("--trace-header", choices=TRACE_HEADERS, default="x-trace-id")
     report = commands.add_parser("report", help="summarize receipt-bound v1 evidence offline")
     report.add_argument("--run-dir", required=True, type=Path)
-    report.add_argument("--gateway-evidence", type=Path, help="normalized gateway_evidence JSON")
-    report.add_argument("--thinking-verification", type=Path, help="saved thinking_verification JSON")
-    report.add_argument("--expect-cluster", help="check each forwarded attempt against this cluster")
     report.add_argument("--format", choices=("json", "markdown"), default="json")
-    report.add_argument("--engine-evidence", type=Path)
-    report.add_argument("--observations", type=Path, help="recompute from original standalone thinking measurements")
+    report.add_argument("--gate", choices=("review", "engineering", "acceptance"), default="review",
+                        help="exit on the ordinary review, all mandatory engineering rows or all obligations")
+    for command in (report, plan):
+        command.add_argument("--gateway-evidence", type=Path, help="normalized gateway evidence")
+        command.add_argument("--thinking-verification", type=Path, help="saved thinking verification")
+        command.add_argument("--expect-cluster", help="check each forwarded attempt against this cluster")
+        command.add_argument("--engine-evidence", type=Path)
+        command.add_argument("--observations", type=Path, help="recompute from original standalone measurements")
+        command.add_argument("--deployment-evidence", type=Path, help="bound before/after deployment snapshots")
+        command.add_argument("--platform-evidence", type=Path, help="trace, usage and finish reason corroboration")
     for command in (ingest, report, replay, capture):
         command.add_argument("--out", type=Path, help="also write a new file, never replace saved evidence")
     comparison = commands.add_parser("compare", help="compare two endpoint reports offline without sending requests")
@@ -193,6 +201,30 @@ def parser() -> argparse.ArgumentParser:
     comparison.add_argument("--candidate", required=True, type=Path)
     comparison.add_argument("--scope", choices=("all", "candidate"), default="all", help="candidate compares only retested case ids; other baseline cases stay not_retested")
     return root
+
+
+def _review(args, run, gate):
+    return review(run, args.gateway_evidence, args.thinking_verification, args.expect_cluster,
+                  engine=args.engine_evidence, observations=args.observations, deployment=args.deployment_evidence,
+                  platform=args.platform_evidence, gate=gate)
+
+
+def _retest_source(args, service):
+    if args.retest_from_review:
+        if not args.run_dir:
+            raise ConfigError("arguments_invalid", "--retest-from-review requires --run-dir and the original evidence")
+        saved = read_object(args.retest_from_review, "run-review.schema.json")
+        run = read_run(args.run_dir)
+        checked = _review(args, run, saved.get("gate", "review"))
+        require(canonical_hash(saved) == canonical_hash(checked),
+                "review does not agree with the supplied run and evidence")
+        assessment = checked["acceptance"]
+        if assessment["diagnostic"] and service:
+            raise ConfigError("arguments_invalid", "synthetic reviews can only produce unbound diagnostic plans")
+        return run.report, {"review_sha256": canonical_hash(checked),
+                            "model_input_cases": assessment["retest"]["model_input_cases"],
+                            "diagnostic": assessment["diagnostic"]}
+    return load_report(args.failed_from), {}
 
 
 def _selected_model(explicit: str | None, service: ServiceAccess | None) -> str:
@@ -319,8 +351,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 output = import_fusion(run, args.fusion, args.trace_header)
                 text = json_text(output)
             else:
-                output = review(run, args.gateway_evidence, args.thinking_verification, args.expect_cluster,
-                                engine=args.engine_evidence, observations=args.observations)
+                output = _review(args, run, args.gate)
                 text = markdown(output) if args.format == "markdown" else json_text(output)
             if args.out:
                 with args.out.open("x", encoding="utf-8") as destination:
@@ -379,10 +410,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             service = ServiceAccess.load(args.service_access) if args.service_access else None
             model = _selected_model(args.model, service)
             retest = None
-            if args.failed_from:
+            if not args.retest_from_review and any((args.run_dir, args.gateway_evidence, args.engine_evidence,
+                                                   args.thinking_verification, args.observations, args.expect_cluster,
+                                                   args.deployment_evidence, args.platform_evidence)):
+                raise ConfigError("arguments_invalid", "plan evidence options require --retest-from-review")
+            if args.failed_from or args.retest_from_review:
                 if args.select or args.filter or args.exclude:
-                    raise ConfigError("arguments_invalid", "--failed-from cannot be combined with select/filter/exclude")
-                previous = load_report(args.failed_from)
+                    raise ConfigError("arguments_invalid", "retest plans cannot be combined with select/filter/exclude")
+                previous, details = _retest_source(args, service)
                 if previous["model"] != model or (previous.get("contract") and previous["contract"] != identity(model)):
                     raise ConfigError("model_mismatch", "failed report model differs; do not silently migrate test specifications")
                 if args.repeat is None:
@@ -393,13 +428,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                                       actual={"stop_reason": previous.get("stop_reason"),
                                               "failed": sorted({u["id"] for u in previous["results"] if u["status"] == "failed"}),
                                               "not_run": sorted({u["id"] for u in previous["results"] if u["status"] == "not_run"})})
-                args.select = failed_ids(previous)
+                args.select = sorted(set(failed_ids(previous)) | set(details.get("model_input_cases", [])))
                 if not args.select:
-                    raise ConfigError("retest_empty", "report has no failed/inconclusive/not-run scenarios; no plan generated")
+                    raise ConfigError("retest_empty", "no failed or unfinished cases to replan; collect any missing evidence separately")
                 known_ids = {case["id"] for case in load_cases(model=model)}
                 if not set(args.select) <= known_ids:
                     raise ConfigError("retest_case_unknown", "report references case ids absent from the current catalog; review before replanning")
-                retest = {"baseline_report_sha256": canonical_hash(previous), "baseline_repeat": previous["repeat"],
+                retest = {**details, "baseline_report_sha256": canonical_hash(previous), "baseline_repeat": previous["repeat"],
                           "repeat_changed": args.repeat != previous["repeat"], "case_ids": args.select,
                           "baseline_units": sum(row["id"] in args.select for row in previous["results"]),
                           "warning": "New plan, not permission or retry. Review remaining budget. Different repeat/spec/coverage is not comparable; use compare --scope candidate only for explicit subset retests."}

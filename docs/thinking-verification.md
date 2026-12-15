@@ -143,4 +143,8 @@ Read `items[].wire_verdict` alongside the combined `status`, per-request
 assertion exits 1. Missing evidence exits 2. A corrupt or unrelated file
 returns a structured error and exits 2. `mandatory_status` includes all ten rows, including P1.7. Extra measurements cannot repair a failing wire result.
 The umbrella feature row 9, other engineering requirements, vendor accuracy
-and stress runs remain separate.
+and stress runs remain separate. Pass the original measurements to
+[`report`](acceptance-review.md) to recompute a result. A diagnostic pass
+can validate the integration while deployment acceptance remains incomplete.
+Inspect the review's `thinking.mismatches` for ordinal, case, requirement
+and field names.

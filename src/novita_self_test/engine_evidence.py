@@ -16,6 +16,40 @@ _FORWARD = ("attempt", "cluster", "upstream_model", "upstream_request_sha256",
             "upstream_reasoning_effort", "request_body_keys", *_KEYS)
 
 
+def _check_route(event: dict, upstream: dict, capture: dict) -> None:
+    """Exercise rewritten PD hops only in synthetic fixtures. Keep the deployed check strict."""
+    route = event.get("routing")
+    if route is None:
+        if "upstream_request_sha256" in upstream:
+            require(event.get("ingress_sha256") == upstream["upstream_request_sha256"],
+                    "gateway outbound and engine inbound request digests differ")
+        return
+    require(capture["source"] == "loopback" and route["proxy_ingress_sha256"] == upstream.get("upstream_request_sha256"),
+            "synthetic route needs the gateway outbound digest")
+    decode, prefill = route["decode"], route["prefill"]
+    require(bool(prefill) == (route["mode"] == "pd"), "missing or unexpected prefill attempts")
+    require(decode["status"] == 200 and decode["attempt"] == 1 and "observed" not in decode
+            and decode["received_sha256"] == event.get("ingress_sha256")
+            and decode["engine_request_id"] == event["engine_request_id"],
+            "decode leg differs from the final capture")
+    for leg in [*prefill, decode]:
+        require(type(leg["attempt"]) is int and type(leg["status"]) is int
+                and leg["external_id"] == event.get("upstream_completion_id", event.get("upstream_request_id"))
+                and leg["runtime_id"] == capture["runtime_id"] and leg["sent_sha256"] == leg["received_sha256"],
+                "route leg identity or request digest mismatch")
+    for i, leg in enumerate(prefill, 1):
+        require(leg["attempt"] == i and leg["pod_uid"] != decode["pod_uid"], "invalid prefill sequence or role")
+        if i < len(prefill):
+            require(leg["status"] >= 400 and "observed" not in leg, "ambiguous successful prefill")
+            continue
+        require(leg["status"] == 200, "no successful prefill")
+        fields = ("rendered_channel", "rendered_effort", "normalized_keep")
+        for field in fields:
+            if field in event["observed"]:
+                require(field in leg.get("observed", {}) and leg["observed"][field] == event["observed"][field],
+                        "inconsistent or missing prefill control")
+
+
 def _join(run: SavedRun, gateway: dict, capture: dict | None, cluster: str | None) -> dict:
     correlate(run, gateway, expected_cluster=cluster)
     header = gateway["trace_header"]
@@ -23,6 +57,11 @@ def _join(run: SavedRun, gateway: dict, capture: dict | None, cluster: str | Non
     target = run.plan["target"]
     runtime = target.get("runtime_id", "")
     witnesses, rules = thinking_scope(run.plan)
+    requests = run.measurement_requests({key: sorted({f for _, fields in checks for f in fields})
+                                         for key, checks in rules.items() if key[0] in witnesses})
+    comparison = identity(run.plan["model"])
+    if "measurement_requirements" in run.plan and comparison == run.plan["contract"]:
+        require(requests == run.measurement_requests(), "observation scope differs from the frozen contract")
     pinned = False
     if capture is not None:
         require(not find_secret(capture), "unsafe engine capture")
@@ -40,13 +79,11 @@ def _join(run: SavedRun, gateway: dict, capture: dict | None, cluster: str | Non
     # A missing correlation key cannot remove an obligation from the denominator.
     for receipt in run.receipts:
         trace = trace_by_ordinal.get(receipt.ordinal)
-        case, _, _, step, _ = receipt.coordinate
-        wire = run.report["results"][receipt.ordinal - 1]
-        if (case not in witnesses or receipt.status != 200 or wire["status"] not in {"passed", "observed"}):
-            continue
-        required = sorted({field for _, fields in rules.get((case, step), []) for field in fields})
+        required = requests.get(receipt.ordinal)
         if not required:
             continue
+        case = receipt.coordinate[0]
+        wire = run.report["results"][receipt.ordinal - 1]
         attempt = final.get(trace)
         entry = {"ordinal": receipt.ordinal, "trace_id": trace, "case": case,
                  "client": receipt.controls, "wire_verdict": wire["status"],
@@ -84,9 +121,7 @@ def _join(run: SavedRun, gateway: dict, capture: dict | None, cluster: str | Non
                 and event["model"] == upstream.get("upstream_model")
                 and all(event.get(k, link[k]) == link[k] for k in ("trace_id", "request_sha256")),
                 "engine identity differs from the gateway or receipt")
-        if "upstream_request_sha256" in upstream:
-            require(event.get("ingress_sha256") == upstream["upstream_request_sha256"],
-                    "gateway outbound and engine inbound request digests differ")
+        _check_route(event, upstream, capture)
         if "n" in event["observed"]:
             require(type(event["observed"]["n"]) is int, "invalid measured candidate count")
         if "ingress" in event:
@@ -103,7 +138,7 @@ def _join(run: SavedRun, gateway: dict, capture: dict | None, cluster: str | Non
     missing = sum(len(row["missing"]) for row in records)
     result = {"schema_version": SCHEMA_VERSION, "kind": "engine_evidence", "endpoint_requests": 0,
               "plan_sha256": run.plan["plan_sha256"], "report_sha256": run.report_sha256,
-              "comparison_contract": identity(run.plan["model"]), "trace_header": header, "runtime_id": runtime,
+              "comparison_contract": comparison, "trace_header": header, "runtime_id": runtime,
               "gateway_sha256": canonical_hash(gateway), "capture": capture,
               "capture_sha256": canonical_hash(capture) if capture is not None else None,
               "revision_pinned": pinned, "records": records, "required": len(records),

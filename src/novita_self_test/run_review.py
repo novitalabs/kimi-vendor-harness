@@ -4,10 +4,13 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from .acceptance import assess
 from .config import ConfigError, canonical_hash, workspace_root
+from .deployment_evidence import deployment_identity
 from .execution_plan import producer_identity
 from .contracts import SCHEMA_VERSION, validate_contract
 from .gateway import TRACE_HEADERS, correlate
+from .platform_evidence import platform_evidence
 from .reporting import evidence_lines, summarize, summary_lines
 from .saved_run import SavedRun, read_object, require
 
@@ -56,6 +59,7 @@ def _thinking(run: SavedRun, data: dict, engine: dict | None, recomputed: bool) 
     rows = {x["id"]: x for x in run.report["items"]}
     statuses = {}
     missing = defaultdict(set)
+    mismatches = []
     for item in data["items"]:
         key = item["id"]
         row = rows.get(key)
@@ -72,30 +76,47 @@ def _thinking(run: SavedRun, data: dict, engine: dict | None, recomputed: bool) 
                         "untraced results can only identify gaps")
             else:
                 require(index.get(check["trace_id"]) is receipt, "thinking trace refers to another request")
+            if recomputed and check["mismatches"]:
+                mismatches.append({"item": key, "ordinal": receipt.ordinal, "case": check["case"],
+                                   "fields": check["mismatches"]})
             if check["missing"]:
                 missing[receipt.ordinal].update(check["missing"])
     return {"source": data["source"], "verification": "recomputed" if recomputed else "reference_only",
-            "statuses": statuses, "missing_requests": len(missing),
+            "statuses": statuses, "mismatches": mismatches, "missing_requests": len(missing),
             "missing_fields": sum(len(fields) for fields in missing.values())}
 
 
 def review(run: SavedRun, gateway: Path | None, thinking: Path | None,
            expected_cluster: str | None = None, *, engine: Path | None = None,
-           observations: Path | None = None) -> dict:
+           observations: Path | None = None, deployment: Path | None = None,
+           platform: Path | None = None, gate: str = "review") -> dict:
     report = run.report
     if expected_cluster and not gateway:
         raise ConfigError("arguments_invalid", "--expect-cluster requires --gateway-evidence")
-    joined = correlate(run, read_object(gateway), expected_cluster=expected_cluster) if gateway else None
+    if platform and not gateway:
+        raise ConfigError("arguments_invalid", "platform evidence requires a gateway export")
+    raw_gateway = read_object(gateway) if gateway else None
+    joined = correlate(run, raw_gateway, expected_cluster=expected_cluster) if gateway else None
     bound = None
     if engine:
         from .engine_evidence import read_engine
         if not gateway:
             raise ConfigError("arguments_invalid", "engine evidence requires gateway evidence")
         bound = read_engine(run, gateway, engine, expected_cluster)
+        require(bound["gateway_sha256"] == canonical_hash(raw_gateway), "gateway changed during review")
+    identity = deployment_identity(run, deployment, expected_cluster, bound) if deployment else None
+    cluster = identity["cluster"] if identity else expected_cluster
+    facts = platform_evidence(run, platform, raw_gateway, cluster) if platform else None
+    if joined and (identity or facts):
+        observed_cluster = (identity or facts)["cluster"]
+        require(all(r.get("cluster") == observed_cluster for r in raw_gateway["records"] if r["attempt"]),
+                "gateway and platform cluster differ")
     data, recomputed = _verification(run, thinking, gateway, engine, observations)
     focused = _thinking(run, data, bound, recomputed) if data else None
+    acceptance = assess(run, gateway=joined, engine=bound, checked=data, recomputed=recomputed,
+                        deployment=identity, platform=facts)
     selection = run.plan.get("selection")
-    if selection is None and focused:
+    if selection is None and focused and recomputed:
         selection = {"requested_items": list(focused["statuses"])}
     summary = summarize(report["items"], report["results"], selection, report["stop_reason"])
     status = report["status"]
@@ -107,18 +128,29 @@ def review(run: SavedRun, gateway: Path | None, thinking: Path | None,
             status = "failed"
         elif "incomplete" in states and status in {"passed", "observed"}:
             status = "incomplete"
+    if gate != "review" and status not in {"service_invalid", "execution_invalid", "failed"}:
+        strict = acceptance[gate + "_status"]
+        if strict == "failed" or status != "incomplete":
+            status = strict
     usage = Counter()
     for receipt in run.receipts:
         for field in ("prompt_tokens", "completion_tokens"):
             count = receipt.usage.get(field)
             if type(count) is int and count >= 0:
                 usage[field] += count
+    # Pin normalized inputs even if two exports would display the same counters.
+    inputs = {"gateway": raw_gateway, "engine": bound, "thinking": data}
+    hashes = {name: canonical_hash(value) for name, value in inputs.items() if value is not None}
+    for name, evidence in (("deployment", identity), ("platform", facts)):
+        if evidence:
+            hashes[name] = evidence["sha256"]
     result = {"kind": "run_review", "schema_version": SCHEMA_VERSION, "endpoint_requests": 0, "status": status,
               "model": report["model"], "contract": report["contract"], "plan_sha256": report["plan_sha256"],
               "report_sha256": run.report_sha256, "wire_status": report["status"], "summary": summary,
               "gate_summary": report["gate_summary"], "official_suites": report["official_suites"],
               "client_requests": len(run.receipts), "reported_usage": dict(usage),
-              "gateway": joined, "thinking": focused, "engine": bound,
+              "gateway": joined, "thinking": focused, "engine": bound, "gate": gate,
+              "acceptance": acceptance, "deployment": identity, "platform": facts, "evidence_sha256": hashes,
               "scope": "Archived endpoint evidence. A gateway join verifies correspondence only. "
                        "Supplied verification results are separate from the original verdict."}
     validate_contract(result, "run-review.schema.json")
@@ -129,14 +161,56 @@ def markdown(data: dict) -> str:
     lines = [f"# Run review · {data['model']}", "", f"Endpoint verdict **{data['wire_status']}**",
              f" · Client requests {data['client_requests']}", "", data["scope"], "",
              f"Plan `{data['plan_sha256']}`", "", *evidence_lines(data), *summary_lines(data["summary"])]
+    acceptance = data["acceptance"]
+    lines.extend(["", "## Acceptance", "", f"Review gate `{data['gate']}` · Result **{data['status']}**", "",
+                  "| Scope | Status |", "|---|---|"])
+    lines.extend(f"| {key.removesuffix('_status').replace('_', ' ')} | {value} |"
+                 for key, value in acceptance.items() if key.endswith("_status"))
+    needs = acceptance["measurements"]
+    if needs["known"]:
+        lines.extend(["", f"Model input evidence · {needs['required_requests']} eligible requests · "
+                      f"{needs['missing_fields']} missing of {needs['required_fields']} required values."])
+        if needs["missing_fields"]:
+            lines.append("Missing fields · " + ", ".join(f"{k} × {v}" for k, v in needs["by_field"].items()))
+            lines.append("Requests by reason · " + ", ".join(f"{k} × {v}" for k, v in needs["reasons"].items()))
+    else:
+        lines.extend(["", "This archive has no frozen observation list. Supply a checked engine import."])
+    if acceptance["evidence_gaps"]:
+        lines.extend(["", "Evidence gaps · " + ", ".join(acceptance["evidence_gaps"])])
+    if acceptance["diagnostic"]:
+        lines.extend(["", "**Diagnostic data present. This review cannot certify a deployment.**"])
+    if identity := data["deployment"]:
+        lines.extend(["", "## Deployment", "",
+                      f"`{identity['deployment_id']}` · {identity['cluster']} · Manifest {identity['manifest_version']}",
+                      f"Image `{identity['image_tag']}` · `{identity['image_digest']}`",
+                      f"Snapshots {identity['before']} to {identity['after']} · Window checked {identity['window_checked']}",
+                      f"Replicas {identity['replicas']} · Source link {identity['source_link']}",
+                      f"Build revision `{(identity['build'] or {}).get('revision', 'unconfirmed')}`"])
+    if facts := data["platform"]:
+        lines.extend(["", "## Platform observations", "",
+                      f"Source {facts['source']} · Matched {facts['matched']} · Supplemental evidence only."])
+        for key, row in facts["items"].items():
+            lines.append(f"- {key} · {row['coverage']} · Remaining {', '.join(row.get('missing', [])) or '—'}")
+    lines.extend(["", "## Requirement decisions", "",
+                  "| Item | Mandatory | Recorded | Reviewed | Evidence |", "|---|---|---|---|---|"])
+    for row in acceptance["items"]:
+        lines.append(f"| {row['id']} | {'yes' if row['mandatory'] else 'no'} | "
+                     f"{row['original']} | {row['verdict']} | {row['basis']} |")
+    lines.extend(["", "## Follow-up", "",
+                  "Mandatory items without a pass · " + (", ".join(acceptance["blockers"]) or "none")])
+    for key, names in acceptance["retest"].items():
+        if names:
+            lines.append(f"- {key.replace('_', ' ')} · {', '.join(names)}")
     if bound := data.get("engine"):
         capture = bound["capture"] or {}
         lines.extend(["", "## Engine evidence", "",
                       f"Source `{capture.get('source', 'none')}` · Revision `{capture.get('revision', 'unknown')}`",
+                      f"Revision matches declared pin · {bound['revision_pinned']}",
                       f"Matched {bound['matched']} of {bound['required']} eligible requests. "
                       f"Missing measured fields {bound['missing_fields']}.",
-                      "", "| Ordinal | Attempt | Client inner / outer | Fusion outer | Ingress inner / outer | Changed keys | Channel | Effort | Keep | Temperature | Missing |",
-                      "|---:|---:|---|---|---|---|---|---|---|---:|---|"])
+                      "", "| # | Attempt | Client inner / outer | Gateway outer | Ingress inner / outer | Changed controls | Missing reason |",
+                      "|---:|---:|---|---|---|---|---|"])
+        observations = []
         for row in bound["records"]:
             i = row["capture_index"]
             event = capture["records"][i] if i is not None else {}
@@ -144,22 +218,34 @@ def markdown(data: dict) -> str:
             ingress = event.get("ingress")
             arrival = ("unknown" if ingress is None else
                        f"{ingress.get('thinking', {}).get('effort', '—')} / {ingress.get('reasoning_effort', '—')}")
-            keep = fields.get("normalized_keep")
-            keep_text = "unknown" if not keep else str(keep.get("value", "removed"))
             client, upstream = row["client"], row["gateway"] or {}
             inner = client.get("thinking", {}).get("effort", "—")
             changed = (", ".join(row["changed_controls"]) or "none") if "changed_controls" in row else "unknown"
             lines.append(f"| {row['ordinal']} | {upstream.get('attempt', '—')} | "
                          f"{inner} / {client.get('reasoning_effort', '—')} | "
                          f"{upstream.get('upstream_reasoning_effort', 'unknown')} | {arrival} | {changed} | "
-                         f"{fields.get('rendered_channel', 'unknown')} | {fields.get('rendered_effort', 'unknown')} | "
-                         f"{keep_text} | {fields.get('temperature', 'unknown')} | {', '.join(row['missing']) or '—'} |")
+                         f"{row.get('missing_reason', '—')} |")
+            keep = fields.get("normalized_keep")
+            keep_text = ("unknown" if keep is None else "absent" if not keep["present"]
+                         else "null" if keep["value"] is None else keep["value"])
+            values = [fields.get(k, "unknown") for k in ("rendered_channel", "rendered_effort",
+                      "temperature", "top_p", "presence_penalty", "frequency_penalty", "n")]
+            values.insert(2, keep_text)
+            cells = " | ".join("null" if v is None else str(v).replace("|", "\\|").replace("\n", " ") for v in values)
+            observations.append(f"| {row['ordinal']} | {cells} | {', '.join(row['missing']) or '—'} |")
+        lines.extend(["", "| # | Channel | Effort | Keep | Temperature | Top p | Presence | Frequency | n | Required values missing |",
+                      "|---:|---|---|---|---:|---:|---:|---:|---:|---|", *observations])
     if focus := data["thinking"]:
         lines.extend(["", "## Recorded thinking verification", "",
                       f"Source `{focus['source'] or 'wire only'}` · {focus['verification']} · Missing "
                       f"{focus['missing_fields']} fields across {focus['missing_requests']} requests.", "",
                       "| Item | Status |", "|---|---|"])
         lines.extend(f"| {name} | {verdict} |" for name, verdict in focus["statuses"].items())
+        if focus["mismatches"]:
+            lines.extend(["", "### Mismatched measurements", ""])
+            for mismatch in focus["mismatches"]:
+                lines.append(f"- {mismatch['item']} · #{mismatch['ordinal']} {mismatch['case']} · "
+                             f"{', '.join(mismatch['fields'])}")
     if joined := data["gateway"]:
         lines.extend(["", "## Gateway evidence", "",
                       f"Matched {joined['matched']} · Missing {len(joined['missing'])} · "

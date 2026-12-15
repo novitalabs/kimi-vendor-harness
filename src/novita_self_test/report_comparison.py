@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .config import ConfigError, canonical_hash, strict_json
 from .contracts import SCHEMA_VERSION, validate_contract
-from .item_rollup import case_status, item_verdict, scoped_unit
+from .item_rollup import case_status, item_verdict, scoped_unit, wire_status
 
 
 def scenario_identity(case: dict, plan: dict) -> str:
@@ -69,9 +69,15 @@ def load_report(path: Path) -> dict:
     try:
         value = strict_json(path.read_text(encoding="utf-8"), reject_duplicates=True)
         validate_contract(value, "report.schema.json", read_archive=True)
-        return value
     except (OSError, ValueError, ConfigError) as exc:
         raise ConfigError("report_invalid", "cannot load endpoint report") from exc
+    # Standalone report consumers (including compare and --failed-from) lack the plan.
+    # They can still detect contradictions between the top level and the units.
+    if value["schema_version"] == SCHEMA_VERSION:
+        counts = dict(Counter(r["status"] for r in value["results"]))
+        if value["status"] != wire_status(value["results"]) or value["gate_summary"]["result_counts"] != counts:
+            raise ConfigError("run_evidence_invalid", "report totals differ from the recorded units")
+    return value
 
 
 def failed_ids(report: dict) -> list[str]:

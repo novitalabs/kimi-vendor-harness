@@ -10,6 +10,14 @@
     "endpoint_requests":{"const":0},
     "status":{"$ref":"report.schema.json#/properties/status"},
     "wire_status":{"$ref":"report.schema.json#/properties/status"},
+    "gate":{"enum":["review","engineering","acceptance"]},
+    "evidence_sha256":{"type":"object","additionalProperties":false,"properties":{
+      "gateway":{"$ref":"#/$defs/hash"},"engine":{"$ref":"#/$defs/hash"},"thinking":{"$ref":"#/$defs/hash"},
+      "deployment":{"$ref":"#/$defs/hash"},"platform":{"$ref":"#/$defs/hash"}
+    }},
+    "acceptance":{"$ref":"#/$defs/acceptance"},
+    "deployment":{"oneOf":[{"$ref":"#/$defs/deployment"},{"type":"null"}]},
+    "platform":{"oneOf":[{"$ref":"#/$defs/platform"},{"type":"null"}]},
     "gate_summary":{"$ref":"report.schema.json#/properties/gate_summary"},
     "official_suites":{"$ref":"report.schema.json#/properties/official_suites"},
     "model":{"type":"string"},
@@ -46,12 +54,188 @@
       "properties":{
         "source":{"enum":[null,"model_input","loopback"]},
         "verification":{"enum":["recomputed","reference_only"]},
+        "mismatches":{"type":"array","items":{"type":"object","additionalProperties":false,
+          "required":["item","ordinal","case","fields"],"properties":{
+            "item":{"type":"string"},"ordinal":{"type":"integer","minimum":1},"case":{"type":"string"},
+            "fields":{"type":"array","items":{"type":"string"},"minItems":1}
+          }}},
         "statuses":{"type":"object","additionalProperties":{"enum":["passed","failed","incomplete"]}},
         "missing_requests":{"$ref":"#/$defs/count"},"missing_fields":{"$ref":"#/$defs/count"}
       }
     }
   },
   "$defs":{
+    "id":{"$ref":"gateway-evidence.schema.json#/$defs/id"},
+    "digest":{"$ref":"deployment-evidence.schema.json#/$defs/digest"},
+    "acceptance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "wire_status",
+        "selected_status",
+        "deployment_identity_status",
+        "source_link",
+        "gateway_status",
+        "evidence_status",
+        "model_input_status",
+        "engineering_status",
+        "official_suite_status",
+        "external_status",
+        "acceptance_status",
+        "diagnostic",
+        "blockers",
+        "items",
+        "measurements","evidence_gaps",
+        "retest"
+      ],
+      "properties": {
+        "wire_status": {"$ref":"report.schema.json#/properties/status"},
+        "selected_status": {"enum":["passed","incomplete","failed"]},
+        "deployment_identity_status": {"enum":["consistent","diagnostic","unconfirmed"]},
+        "source_link": {"enum":["provided","unconfirmed"]},
+        "gateway_status": {"enum":["ready","incomplete","not_supplied"]},
+        "evidence_status": {"enum":["ready","incomplete"]},
+        "model_input_status": {"enum":["passed","incomplete","failed","diagnostic","unmeasured","reference_only"]},
+        "engineering_status": {"enum":["passed","incomplete","failed"]},
+        "official_suite_status": {"enum":["passed","incomplete","failed"]},
+        "external_status": {"enum":["passed","incomplete","failed","not_applicable"]},
+        "acceptance_status": {"enum":["passed","incomplete","failed"]},
+        "diagnostic": {"type":"boolean"},
+        "blockers": {"type":"array","items":{"type":"string"}},
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id","mandatory","entry","original","verdict","basis"],
+            "properties": {
+              "id": {"type":"string"},
+              "mandatory": {"type":"boolean"},
+              "entry": {"enum":["wire","external"]},
+              "original": {"enum":["passed","failed","partial","incomplete","observed","blocked","not_run","external"]},
+              "verdict": {"enum":["passed","failed","partial","incomplete","observed","blocked","not_run","external"]},
+              "basis": {"enum":["wire","model_input","platform_supplement","official_suite","external"]}
+            }
+          }
+        },
+        "evidence_gaps": {"type":"array","uniqueItems":true,"items":{"enum":["execution_stopped","deployment_unconfirmed",
+          "gateway_incomplete","diagnostic_only","observation_scope_unknown","missing_model_input","unverified_model_input"]}},
+        "measurements": {
+          "type":"object","additionalProperties":false,
+          "required":["known","required_requests","missing_requests","required_fields","missing_fields","by_field","reasons"],
+          "properties":{
+            "known":{"type":"boolean"},"required_requests":{"$ref":"#/$defs/count"},"missing_requests":{"$ref":"#/$defs/count"},
+            "required_fields":{"$ref":"#/$defs/count"},"missing_fields":{"$ref":"#/$defs/count"},
+            "by_field":{"type":"object","additionalProperties":{"$ref":"#/$defs/count"}},
+            "reasons":{"type":"object","additionalProperties":{"$ref":"#/$defs/count"}}
+          }
+        },
+        "retest": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["wire_cases","model_input_cases","collect_evidence","external_items"],
+          "properties": {
+            "wire_cases": {"type":"array","items":{"type":"string"}},
+            "model_input_cases": {"type":"array","items":{"type":"string"}},
+            "collect_evidence": {"type":"array","items":{"type":"string"}},
+            "external_items": {"type":"array","items":{"type":"string"}}
+          }
+        }
+      }
+    },
+    "platform": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source","sha256","cluster","artifact_sha256","matched","items"],
+      "properties": {
+        "source": {"$ref":"deployment-evidence.schema.json#/properties/source"},
+        "sha256": {"$ref":"#/$defs/hash"},
+        "cluster": {"$ref":"#/$defs/id"},
+        "artifact_sha256": {"$ref":"#/$defs/hash"},
+        "matched": {"type":"integer","minimum":1},
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["工程验收5","工程验收6","工程验收44"],
+          "properties": {
+            "工程验收5": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["coverage","spans"],
+              "properties": {"coverage":{"enum":["observed","missing"]},"spans":{"type":"integer","minimum":0}}
+            },
+            "工程验收6": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["coverage","usage","missing"],
+              "properties": {
+                "coverage": {"enum":["complete","partial","missing"]},
+                "usage": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["requests","input_tokens","output_tokens"],
+                    "properties": {
+                      "requests": {"type":"integer","minimum":1},
+                      "input_tokens": {"type":"integer","minimum":0},
+                      "output_tokens": {"type":"integer","minimum":0}
+                    }
+                  }
+                },
+                "missing": {"type":"array","items":{"type":"string"}}
+              }
+            },
+            "工程验收44": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["coverage","reasons","missing"],
+              "properties": {
+                "coverage": {"enum":["complete","partial","missing"]},
+                "reasons": {"type":"object","additionalProperties":{"type":"integer","minimum":0}},
+                "missing": {"type":"array","items":{"type":"string"}}
+              }
+            }
+          }
+        }
+      }
+    },
+    "deployment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "sha256",
+        "cluster",
+        "deployment_id",
+        "runtime_id",
+        "manifest_version","window_checked","before","after",
+        "image_tag",
+        "image_digest",
+        "replicas",
+        "source_link",
+        "build",
+        "artifacts",
+        "status"
+      ],
+      "properties": {
+        "source": {"$ref":"deployment-evidence.schema.json#/properties/source"},
+        "sha256": {"$ref":"#/$defs/hash"},
+        "cluster": {"$ref":"#/$defs/id"},
+        "deployment_id": {"$ref":"#/$defs/id"},
+        "runtime_id": {"$ref":"#/$defs/id"},
+        "window_checked":{"type":"boolean"},
+        "before":{"type":"string"},"after":{"type":"string"},
+        "manifest_version": {"type":"integer","minimum":1},
+        "image_tag": {"$ref":"#/$defs/id"},
+        "image_digest": {"$ref":"#/$defs/digest"},
+        "replicas": {"$ref":"deployment-evidence.schema.json#/properties/expected_replicas"},
+        "source_link": {"enum":["provided","unconfirmed"]},
+        "build": {"oneOf":[{"type":"null"},{"$ref":"deployment-evidence.schema.json#/$defs/build"}]},
+        "artifacts": {"type":"object","additionalProperties":{"$ref":"#/$defs/id"}},
+        "status": {"enum":["consistent","diagnostic","unconfirmed"]}
+      }
+    },
     "count":{"type":"integer","minimum":0},
     "hash":{"type":"string","pattern":"^[0-9a-f]{64}$"}
   }

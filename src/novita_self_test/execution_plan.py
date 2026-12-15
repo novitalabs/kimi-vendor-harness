@@ -61,6 +61,19 @@ def _unit_hashes(prepared: list[PreparedStep]) -> list[dict]:
              "binding_sha256": canonical_hash(unit.step.get("continue_from"))} for unit in prepared]
 
 
+def _measurement_requirements(documents: list[dict], selected: set[str]) -> list[dict]:
+    """Pin only field names. One observation can support several requirements."""
+    fields = {}
+    for doc in documents:
+        for item in doc["items"]:
+            for rule in item.get("model_checks", []):
+                if rule["case"] in selected:
+                    key = rule["case"], rule.get("step", 0)
+                    fields.setdefault(key, set()).update(rule["expect"])
+    return [{"case": case, "step": step, "fields": sorted(names)}
+            for (case, step), names in sorted(fields.items())]
+
+
 def _seal(plan: dict) -> dict:
     plan.pop("plan_sha256", None)
     plan["plan_sha256"] = canonical_hash(plan)
@@ -147,6 +160,8 @@ def _freeze(cases: list[dict], *, model: str, repeat: int, service: ServiceAcces
     current_cases = {case["id"]: case for case in load_cases(root, model=model)}
     if any(case["id"] not in current_cases or current_cases[case["id"]] != case for case in cases):
         raise ConfigError("plan_drift", "selected case snapshots changed before freezing; create a new plan")
+    if service and retest and retest.get("diagnostic"):
+        raise ConfigError("plan_invalid", "synthetic retests must remain discovery-only")
     plan = build_plan(cases, model=model, repeat=repeat, root=root)
     check_output_budget(plan, max_output_tokens, require_hard=require_hard_output_budget)
     plan["selection"] = selection or {"select": [c["id"] for c in cases], "filter": [], "exclude": [], "requested_items": []}
@@ -177,6 +192,7 @@ def _freeze(cases: list[dict], *, model: str, repeat: int, service: ServiceAcces
                 documents=[{"source": document["document"]["source"], "revision": document["document"]["revision"],
                             "path": document["_path"]} for document in documents],
                 items=req.items_for_plan(documents, selected_ids),
+                measurement_requirements=_measurement_requirements(documents, selected_ids),
                 target=service.public_dict() if service else None,
                 executable=service is not None and not any(value.endswith(":unknown") for case in plan["cases"] for value in case["missing_requirements"]),
                 execution=config, units=_unit_hashes(prepared),
