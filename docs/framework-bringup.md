@@ -1,16 +1,24 @@
-# Bring up Kimi on a new inference framework
+# Bring up Kimi on a new engine with kimi-vendor-harness v1
 
 Implement a **verified target contract**, verify each boundary at the right
-layer, and retain a repair/regression trail. This is not vendor acceptance or
-a quality score. Use the [README](../README.md) for installation and the
+layer, and retain a repair/regression trail. Engineering acceptance is what this
+repository covers; accuracy scoring and stress/SLA runs stay in their own
+environments. Use the [README](../README.md) for installation and the
 [agent protocol](agent-use.md) for authorization, freeze/execute and stop rules.
 
 ## 1. Establish the model contract before running endpoint gates
 
-`profiles/kimi-k31-pro.yaml` is a **provisional, blocked scaffold**. It does not
-inherit K3/Flash feature support, special token ids, effort ranges or defaults.
-`plan --model kimi-k31-pro` can expose gaps without traffic, but target-bound
-execution is refused while selected claims or the protocol remain unknown.
+Use the [contract guide](model-contracts.md) when introducing a new
+release, protocol or component adapter. A different engine or gateway for
+the same release changes the service binding. Keep the reviewed requirements
+and expected results constant across those targets.
+
+`profiles/kimi-k31-pro.yaml` is the **single ready profile**; this repository
+supports no other Kimi model. Its claims come from the vendor's K3.1 serving and
+streaming documents, so it carries the K3.1 token ids, effort range and defaults
+instead of inheriting them from K3. `plan --model kimi-k31-pro` exposes gaps
+without traffic, and target-bound execution is still refused while any selected
+claim or the protocol remains unknown.
 
 Obtain and record (do not invent):
 
@@ -23,32 +31,38 @@ Obtain and record (do not invent):
 4. What is model format, external API contract, optional platform policy, a
    reference-framework choice, or historical/unverified guidance.
 
-Profile schema v2 has evidence-backed feature/effort claims:
+The [K3.1-Pro profile](../profiles/kimi-k31-pro.yaml) records each
+feature and effort claim with its source. For example, it requires
+support for `tool_choice=required`.
 
 ```yaml
 features:
   tool_call.choice.required:
     expectation: required
-    evidence: ["<pinned API/source section reviewed by the maintainer>"]
+    evidence: ["sources/provenance.yaml#k31_serving_requirements"]
 ```
 
 Expectations are `required`, `optional`, `unsupported`, or `unknown`. Missing
-claims mean **unknown**. Known claims require nonempty evidence references;
-those references must be reviewed by a maintainer—the schema cannot verify a
-remote contract's truth. `authority` records checkpoint/encoder/tokenizer/API
-references and selected stream policy. Current runtime implements only the
-explicit `kimi-stream-244` policy; an unknown/new policy needs implementation
-and negative controls, not a convenient relabeling. A provisional profile also
-blocks execution. Promote to ready only after checking authority and scope.
+claims mean **unknown**. Review each evidence reference. The `authority`
+section records checkpoint, encoder, tokenizer, API and protocol references.
+The v1 [protocol registry](../src/novita_self_test/protocols.py) provides
+`kimi-stream-k31` for Kimi and a bounded `openai-chat-v1` subset for
+compatible contracts. New protocols need their own implementation and
+negative controls. A provisional profile blocks execution.
 
-These are **target obligations**, not current framework support. Do not remove
-or downgrade an unimplemented required claim to make tests disappear. Removing
-it makes the requirement unknown and blocks execution. An actual contract
-change needs updated evidence and review. The K3/Flash API profiles deliberately
-do not certify checkpoint token parity; their checkpoint fields remain null.
-Unknown multimodal support has no dedicated endpoint fixture and is not a pass.
+Keep unimplemented requirements visible. Removing a required claim makes
+it unknown and blocks execution. Update the supporting evidence when the
+contract changes. The K3.1-Pro profile leaves checkpoint, encoder and
+tokenizer references unset, so token parity still needs independent evidence.
 
 ## 2. Verify components offline
+
+For K3.1, compare the effective thinking controls before sampling.
+The [thinking adapter protocol](../knowledge/reasoning/README.md#checking-the-effective-controls)
+specifies the input, output and evidence required. The message-only
+`normalize` boundary cannot establish precedence or keep-key deletion.
+Run the two checks separately and retain the model alias, image identity
+and vector digest for each capture.
 
 ### Renderer/tokenizer parity
 
@@ -144,10 +158,10 @@ request count, output ceiling, opt-in requirements, and then freeze a target-bou
 plan. Obtain explicit authorization before `run --execute`.
 
 ```bash
-kimi-harness plan --model kimi-k3 --select smoke --format summary
-kimi-harness plan --model kimi-k3 --select role:gate --format summary
-kimi-harness plan --model kimi-k3 --select stage:conversation --format summary
-kimi-harness plan --model kimi-k3 --select stage:regression --format summary
+kimi-harness plan --model kimi-k31-pro --select smoke --format summary
+kimi-harness plan --model kimi-k31-pro --select role:gate --format summary
+kimi-harness plan --model kimi-k31-pro --select stage:conversation --format summary
+kimi-harness plan --model kimi-k31-pro --select stage:regression --format summary
 ```
 
 Use the correct verified model profile, not K3 as a shortcut for K3.1 Pro.
@@ -185,7 +199,7 @@ Known protocol violations remain failed even when generation is incomplete.
 
 ## 4. Genuine response-bound multi-turn scenarios
 
-`conversation_state.bound_tool_roundtrip` has two turns in each wire mode, so
+`工程验收27-03` has two turns in each wire mode, so
 its full cost is **4 requests**. First it asks for one declared call. Next it
 copies the actual assistant content/reasoning/call id/name/arguments into history,
 appends the fixed canned tool result, and requests a structured continuation.
@@ -220,7 +234,7 @@ new target and get approval under the remaining aggregate budget. Do not replay
 stale target-bound plans or automatically retry invalid execution.
 
 ```bash
-kimi-harness plan --model kimi-k3 \
+kimi-harness plan --model kimi-k31-pro \
   --failed-from "$BASELINE_REPORT" --repeat 1 \
   --service-access "$NEW_ACCESS" --max-requests 4 --timeout 60 \
   --out "$RETEST_PLAN"
@@ -260,9 +274,9 @@ is display-only and never a valid pass. This is bounded diagnostic evidence,
 not profiler/throughput data. Request id headers are hints; inspect the actually
 selected runtime and service logs under separately approved read-only access.
 
-K3.1 Pro checkpoint-generated goldens/API verification, dedicated multimodal
-endpoint cases, full effort/alias/schema matrices, named/parallel-tool contracts,
-full usage details and distributed scheduler/grammar-preemption coverage remain
-unverified or not implemented. Do not infer coverage from a knowledge page,
-profile claim, case count or all-green subset. Add a minimized case and negative
-control for each confirmed boundary and link evidence/source revisions.
+Check `kimi-harness items validate` for current gaps and partial coverage.
+Multimodal requests and [thinking checks](thinking-verification.md) have
+dedicated cases. A deployment still needs its own measurements, including
+pixel-level evidence for RGBA compositing and model-side records for
+thinking normalization. Retain a minimized case and negative control for
+each confirmed issue with the relevant source revisions.

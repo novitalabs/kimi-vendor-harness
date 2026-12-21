@@ -3,87 +3,501 @@
   "$id": "plan.schema.json",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "kind", "status", "model", "profile_status", "profile_notes", "repeat", "enabled_features", "concurrency", "retries", "request_budget", "max_output_tokens_budget", "profile_sha256", "cases", "producer", "target", "execution", "units", "plan_sha256", "inputs", "executable", "opt_in_cases", "contract_authority", "retest"],
+  "required": [
+    "schema_version",
+    "kind",
+    "status",
+    "model",
+    "profile_status",
+    "profile_notes",
+    "repeat",
+    "enabled_features",
+    "concurrency",
+    "retries",
+    "request_budget",
+    "max_output_tokens_budget",
+    "profile_sha256",
+    "cases",
+    "producer",
+    "target",
+    "execution",
+    "units",
+    "plan_sha256",
+    "inputs",
+    "executable",
+    "opt_in_cases",
+    "contract_authority",
+    "contract",
+    "retest",
+    "documents",
+    "items"
+  ],
   "properties": {
-    "schema_version": {"const": 4},
-    "kind": {"const": "endpoint_plan"},
-    "status": {"const": "ready"},
-    "model": {"type": "string"},
-    "profile_status": {"enum": ["ready", "provisional"]},
-    "profile_notes": {"type": "array", "items": {"type": "string"}},
-    "repeat": {"type": "integer", "minimum": 1},
-    "enabled_features": {"type": "array", "items": {"type": "string"}},
-    "concurrency": {"const": 1},
-    "retries": {"const": 0},
-    "request_budget": {"type": "integer", "minimum": 0},
-    "max_output_tokens_budget": {"type": "integer", "minimum": 0},
-    "profile_sha256": {"$ref": "#/$defs/sha256"},
+    "measurement_requirements": {
+      "type":"array","uniqueItems":true,"items":{
+        "type":"object","additionalProperties":false,"required":["case","step","fields"],
+        "properties":{
+          "case":{"type":"string","minLength":1},"step":{"type":"integer","minimum":0},
+          "fields":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","pattern":"^[a-z_]+$"}}
+        }
+      }
+    },
+    "selection": {
+      "type": "object", "additionalProperties": false,
+      "required": ["select", "filter", "exclude", "requested_items"],
+      "properties": {
+        "select": {"type":"array", "minItems":1, "items":{"type":"string"}},
+        "filter": {"type":"array", "items":{"type":"string"}},
+        "exclude": {"type":"array", "items":{"type":"string"}},
+        "requested_items": {"type":"array", "uniqueItems":true, "items":{"type":"string"}}
+      }
+    },
+    "output_budget": {
+      "type":"object", "additionalProperties":false,
+      "required":["explicit_tokens","default_tokens","default_cases"],
+      "properties":{
+        "explicit_tokens":{"type":"integer","minimum":0},
+        "default_tokens":{"type":"integer","minimum":0},
+        "default_cases":{"type":"array","uniqueItems":true,"items":{"type":"string"}}
+      }
+    },
+    "usage_policy": {"$ref": "capability-profile.schema.json#/properties/contract/properties/usage_policy"},
+    "contract": {"$ref": "contract.schema.json"},
+    "schema_version": {
+      "const": 1
+    },
+    "kind": {
+      "const": "endpoint_plan"
+    },
+    "status": {
+      "const": "ready"
+    },
+    "model": {
+      "type": "string"
+    },
+    "profile_status": {
+      "enum": [
+        "ready",
+        "provisional"
+      ]
+    },
+    "profile_notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "repeat": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "enabled_features": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "concurrency": {
+      "const": 1
+    },
+    "retries": {
+      "const": 0
+    },
+    "request_budget": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "max_output_tokens_budget": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "profile_sha256": {
+      "$ref": "#/$defs/sha256"
+    },
     "cases": {
       "type": "array",
       "items": {
         "$ref": "capability-case.schema.json#/$defs/case",
         "unevaluatedProperties": false,
-        "required": ["file", "line", "request_budget", "scope", "planned_requests", "required_features", "missing_requirements", "obligation"],
+        "required": [
+          "file",
+          "line",
+          "request_budget",
+          "scope",
+          "planned_requests",
+          "required_features",
+          "missing_requirements",
+          "obligation"
+        ],
         "properties": {
-          "file": {"type": "string"}, "line": {"type": "integer", "minimum": 1},
-          "request_budget": {"type": "integer", "minimum": 0},
-          "planned_requests": {"type": "integer", "minimum": 0},
-          "required_features": {"type": "array", "items": {"type": "string"}},
-          "missing_requirements": {"type": "array", "items": {"type": "string"}},
-          "obligation": {"enum": ["required", "optional", "unknown", "not_applicable"]}
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "request_budget": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "planned_requests": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "required_features": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "missing_requirements": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "obligation": {
+            "enum": [
+              "required",
+              "optional",
+              "unknown",
+              "not_applicable"
+            ]
+          }
         }
       }
     },
     "producer": {
-      "type": "object", "additionalProperties": false,
-      "required": ["version", "source_sha256"],
-      "properties": {"version": {"type": "string"}, "source_sha256": {"$ref": "#/$defs/sha256"}}
-    },
-    "target": {"anyOf": [{"$ref": "service-access.schema.json"}, {"type": "null"}]},
-    "execution": {
-      "type": "object", "additionalProperties": false,
-      "required": ["token_parameter", "timeout_seconds", "max_response_bytes", "max_requests", "network_env_sha256"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "source_sha256"
+      ],
       "properties": {
-        "token_parameter": {"enum": ["max_tokens", "max_completion_tokens"]},
-        "timeout_seconds": {"type": "number", "exclusiveMinimum": 0},
-        "max_response_bytes": {"const": 16777216},
-        "max_requests": {"type": "integer", "minimum": 0},
-        "network_env_sha256": {"$ref": "#/$defs/sha256"}
+        "version": {
+          "type": "string"
+        },
+        "evaluation_sha256": {"$ref":"#/$defs/sha256"},
+        "source_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "target": {
+      "anyOf": [
+        {
+          "$ref": "service-access.schema.json"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "token_parameter",
+        "timeout_seconds",
+        "max_response_bytes",
+        "max_requests",
+        "network_env_sha256"
+      ],
+      "properties": {
+        "token_parameter": {
+          "enum": [
+            "max_tokens",
+            "max_completion_tokens"
+          ]
+        },
+        "timeout_seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "max_response_bytes": {
+          "const": 16777216
+        },
+        "max_output_tokens": {"type":["integer","null"],"minimum":0},
+        "require_hard_output_budget": {"const":true},
+        "max_requests": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "network_env_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
       }
     },
     "units": {
       "type": "array",
       "items": {
-        "type": "object", "additionalProperties": false,
-        "required": ["id", "repeat", "group", "step", "mode", "request_sha256", "expect_sha256", "binding_sha256"],
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "repeat",
+          "group",
+          "step",
+          "mode",
+          "request_sha256",
+          "expect_sha256",
+          "binding_sha256"
+        ],
         "properties": {
-          "id": {"type": "string"},
-          "repeat": {"type": "integer", "minimum": 0},
-          "group": {"type": "integer", "minimum": 0},
-          "step": {"type": "integer", "minimum": 0},
-          "mode": {"enum": ["stream", "nonstream"]},
-          "request_sha256": {"$ref": "#/$defs/sha256"},
-          "expect_sha256": {"$ref": "#/$defs/sha256"},
-          "binding_sha256": {"$ref": "#/$defs/sha256"}
+          "id": {
+            "type": "string"
+          },
+          "repeat": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "group": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "step": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "mode": {
+            "enum": [
+              "stream",
+              "nonstream"
+            ]
+          },
+          "request_sha256": {
+            "$ref": "#/$defs/sha256"
+          },
+          "expect_sha256": {
+            "$ref": "#/$defs/sha256"
+          },
+          "binding_sha256": {
+            "$ref": "#/$defs/sha256"
+          }
         }
       }
     },
-    "plan_sha256": {"$ref": "#/$defs/sha256"},
-    "inputs": {"type": "object", "minProperties": 1, "additionalProperties": {"$ref": "#/$defs/sha256"}},
-    "executable": {"type": "boolean"},
-    "opt_in_cases": {"type": "array", "items": {"type": "string"}},
-    "contract_authority": {"$ref": "capability-profile.schema.json#/properties/authority"},
-    "retest": {"anyOf": [{"type": "null"}, {
-      "type": "object", "additionalProperties": false,
-      "required": ["baseline_report_sha256", "baseline_repeat", "repeat_changed", "case_ids", "baseline_units", "warning"],
-      "properties": {
-        "baseline_report_sha256": {"$ref": "#/$defs/sha256"}, "baseline_repeat": {"type": "integer", "minimum": 1},
-        "repeat_changed": {"type": "boolean"}, "case_ids": {"type": "array", "items": {"type": "string"}},
-        "baseline_units": {"type": "integer", "minimum": 0}, "warning": {"type": "string"}
+    "plan_sha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "inputs": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "$ref": "#/$defs/sha256"
       }
-    }]}
+    },
+    "executable": {
+      "type": "boolean"
+    },
+    "opt_in_cases": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "contract_authority": {
+      "$ref": "capability-profile.schema.json#/properties/authority"
+    },
+    "retest": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "baseline_report_sha256",
+            "baseline_repeat",
+            "repeat_changed",
+            "case_ids",
+            "baseline_units",
+            "warning"
+          ],
+          "properties": {
+            "review_sha256": {"$ref":"#/$defs/sha256"},
+            "model_input_cases": {"type":"array","uniqueItems":true,"items":{"type":"string"}},
+            "diagnostic": {"type":"boolean"},
+            "baseline_report_sha256": {
+              "$ref": "#/$defs/sha256"
+            },
+            "baseline_repeat": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "repeat_changed": {
+              "type": "boolean"
+            },
+            "case_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "baseline_units": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "warning": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "documents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source",
+          "revision",
+          "path"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "revision",
+          "document_source",
+          "group",
+          "mandatory",
+          "entry",
+          "coverage",
+          "source",
+          "requirement",
+          "witnesses",
+          "selected_witnesses"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "document_source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "group": {
+            "enum": [
+              "feature",
+              "precision",
+              "operations"
+            ]
+          },
+          "mandatory": {
+            "type": "boolean"
+          },
+          "entry": {
+            "enum": [
+              "wire",
+              "external"
+            ]
+          },
+          "coverage": {
+            "enum": [
+              "wired",
+              "partial",
+              "gap"
+            ]
+          },
+          "stage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "validate",
+              "normalize",
+              "render",
+              "constrain",
+              "sample",
+              "tool",
+              "structured",
+              "assemble",
+              "usage",
+              "component",
+              null
+            ]
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "requirement": {
+            "type": "string",
+            "minLength": 1
+          },
+          "official_result": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "method": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "gap_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "conflicts": {"$ref": "requirement-items.schema.json#/$defs/item/properties/conflicts"},
+          "aggregate_of": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+          "other_assertions": {"type": "object", "additionalProperties": {"type": "array", "uniqueItems": true, "items": {"type": "string"}}},
+          "witnesses": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "selected_witnesses": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    }
   },
   "$defs": {
-    "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    }
   }
 }

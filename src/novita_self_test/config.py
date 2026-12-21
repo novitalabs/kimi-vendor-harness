@@ -51,7 +51,14 @@ def results_root(root: Path | None = None) -> Path:
     return Path(configured).expanduser().resolve() if configured else (root or workspace_root()).resolve() / "runs"
 
 
-def strict_json(text: str) -> Any:
+def strict_json(text: str, *, reject_duplicates: bool = False) -> Any:
+    def unique(pairs):
+        result = {}
+        for name, value in pairs:
+            if name in result:
+                raise ValueError("duplicate JSON field")
+            result[name] = value
+        return result
     def reject_constant(value: str) -> None:
         raise ValueError(f"non-JSON constant: {value}")
     def finite_float(value: str) -> float:
@@ -59,7 +66,8 @@ def strict_json(text: str) -> Any:
         if not math.isfinite(number):
             raise ValueError("JSON number exceeds finite range")
         return number
-    return json.loads(text, parse_constant=reject_constant, parse_float=finite_float)
+    return json.loads(text, parse_constant=reject_constant, parse_float=finite_float,
+                      object_pairs_hook=unique if reject_duplicates else None)
 
 
 def canonical_hash(value: Any) -> str:
@@ -113,6 +121,9 @@ class ServiceAccess:
     deployment_id: str = ""
     runtime_id: str = ""
     source_targets: tuple[dict[str, Any], ...] = ()
+    engine: str = ""
+    engine_version: str = ""
+    gateway: str = ""
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "ServiceAccess":
@@ -128,7 +139,8 @@ class ServiceAccess:
         return cls(
             model_family=raw["model_family"], base_url=raw["base_url"].rstrip("/"),
             served_model=raw["served_model"], api_key_env=raw["api_key_env"],
-            headers=dict(raw["headers"]), think_mode=raw["think_mode"],
+            headers=dict(raw["headers"]), think_mode=raw.get("think_mode", "none"),
+            engine=raw.get("engine", ""), engine_version=raw.get("engine_version", ""), gateway=raw.get("gateway", ""),
             deployment_id=raw.get("deployment_id", ""), runtime_id=raw.get("runtime_id", ""),
             source_targets=tuple(raw.get("source_targets", [])),
         )
@@ -149,4 +161,5 @@ class ServiceAccess:
                 "served_model": self.served_model, "api_key_env": self.api_key_env,
                 "headers": self.headers, "think_mode": self.think_mode,
                 "deployment_id": self.deployment_id, "runtime_id": self.runtime_id,
-                "source_targets": list(self.source_targets)}
+                "source_targets": list(self.source_targets),
+                **{k: getattr(self, k) for k in ("engine", "engine_version", "gateway") if getattr(self, k)}}

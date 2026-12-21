@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "contract.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["model_id", "vendor", "family", "release", "revision", "protocol", "sha256"],
+  "properties": {
+    "model_id": {"type": "string", "minLength": 1},
+    "vendor": {"type": "string", "minLength": 1},
+    "family": {"type": "string", "minLength": 1},
+    "release": {"type": "string", "minLength": 1},
+    "revision": {"type": "string", "minLength": 1},
+    "protocol": {"type": ["string", "null"]},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  }
+}

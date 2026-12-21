@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "official-suite-catalog.schema.json",
+  "title": "Vendor suite catalog",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "kind",
+    "status",
+    "endpoint_requests",
+    "suites",
+    "warning"
+  ],
+  "properties": {
+    "model": {"type": "string"},
+    "schema_version": {
+      "const": 1
+    },
+    "kind": {
+      "const": "official_suite_catalog"
+    },
+    "status": {
+      "const": "ready"
+    },
+    "endpoint_requests": {
+      "const": 0
+    },
+    "suites": {
+      "type": "array",
+      "minItems": 0,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "suite",
+          "target",
+          "official",
+          "official_result",
+          "title"
+        ],
+        "properties": {
+          "suite": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1
+          },
+          "baseline": {"enum": ["regression", "certification"]},
+          "state": {"enum": ["regression", "candidate", "confirmed"]},
+          "commit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+          "parameter_matrix": {"$ref": "official-suite.schema.json#/properties/parameter_matrix"},
+          "collection": {"$ref": "official-suite.schema.json#/properties/collection"},
+          "thinking": {"$ref": "official-suite.schema.json#/properties/collection"},
+          "official": {
+            "type": ["object", "null"],
+            "minProperties": 1,
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "official_result": {
+            "type": ["string", "null"],
+            "minLength": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "official_note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "warning": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

@@ -46,10 +46,10 @@ At [Kimi-Vendor-Verifier `27b62bb3`](https://github.com/MoonshotAI/Kimi-Vendor-V
 sends the original schema and validates returned arguments against its canonical
 form. The harness validates arguments against its original request schema:
 
-- `tool_call.schema.ref_sibling_type` matches the original schema in
+- `工程验收57-14` matches the original schema in
   [Go row 31](https://github.com/MoonshotAI/Kimi-Vendor-Verifier/blob/27b62bb301cb017c1d2be253348a772083edfd72/testdata/walle_validator_cases/go_validator_cases.jsonl#L31).
   The canonical form removes the redundant sibling `type: string`.
-- `tool_call.schema.ref_description` corresponds to
+- `工程验收57-13` corresponds to
   [Go row 32](https://github.com/MoonshotAI/Kimi-Vendor-Verifier/blob/27b62bb301cb017c1d2be253348a772083edfd72/testdata/walle_validator_cases/go_validator_cases.jsonl#L32).
   The harness renames the definitions and shortens the description without
   changing the constraints of the two-hop reference.

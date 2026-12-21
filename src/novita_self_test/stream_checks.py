@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections import Counter
 
 from .contracts import issue
@@ -11,6 +12,30 @@ CHANNELS = ("content", "reasoning_content", "tool_calls")
 # Pending positions in the selected Kimi internal-content regression only.
 PENDING_SCORE_SLOTS = 3
 MISSING_SELECTED_LOGPROB = -9999.0
+# Generated prefix of the tokenized context, per the official K3.1 streaming
+# contract: think mode opens `[extra_id_1]think[extra_id_3]`, non-think opens
+# `[extra_id_1]response[extra_id_3]`, and a tool call after thinking must first
+# close the think channel.
+THINK_PREFIX = [163587, 39964, 163589]
+RESPONSE_PREFIX = [163587, 12092, 163589]
+THINK_CLOSE = [163588, 39964, 163589]
+TOOL_OPEN = [163587, 10257, 4453]
+OBJECT_ID_RE = re.compile(r"chatcmpl-[0-9a-f]{24}")
+
+
+def _thinking_enabled(request: dict) -> bool:
+    """K3.1 defaults to thinking; only an explicit disable turns it off."""
+    thinking = request.get("thinking")
+    if isinstance(thinking, dict):
+        return thinking.get("type") != "disabled"
+    return request.get("reasoning_effort") != "none"
+
+
+def _find_sequence(values: list[int], target: list[int]) -> int:
+    for start in range(len(values) - len(target) + 1):
+        if values[start:start + len(target)] == target:
+            return start
+    return -1
 
 
 def _choices(chunks):
@@ -28,14 +53,17 @@ def _finite_score(value: object) -> bool:
     return type(value) is int or (type(value) is float and math.isfinite(value))
 
 
-def _internal_content(choices, channels, complete, add):
+def _internal_content(choices, request, channels, complete, add):
     observed = set()
     pending_slots = 0
     prefix_aligned = True
+    flat_tokens: list[int] = []
+    saw_tool_delta = False
     for choice, path in choices:
         delta = choice["delta"]
         increments = {key for key in CHANNELS if delta.get(key)}
         observed.update(increments)
+        saw_tool_delta |= "tool_calls" in increments
         if "internal_content" in delta:
             add("stream_internal_content_position", "internal_content belongs on the choice, not the delta",
                 path=[*path, "delta", "internal_content"])
@@ -57,6 +85,7 @@ def _internal_content(choices, channels, complete, add):
                     path=[*path, index, "token_ids"])
                 prefix_aligned = False
                 continue
+            flat_tokens.extend(token_ids)
             logprobs = entry.get("logprobs")
             if (not isinstance(logprobs, list) or len(logprobs) != len(token_ids)
                     or any(not _finite_score(value) for value in logprobs)):
@@ -75,6 +104,18 @@ def _internal_content(choices, channels, complete, add):
                 elif value > 0:
                     add("stream_internal_logprobs_invalid", "selected logprob must be non-positive",
                         actual=value, path=[*path, index, "logprobs", offset])
+    expected_prefix = THINK_PREFIX if _thinking_enabled(request) else RESPONSE_PREFIX
+    # A prefix shorter than the contract's opening sequence cannot be compared
+    # without inventing missing tokens; the pending-score check covers it.
+    if prefix_aligned and len(flat_tokens) >= len(expected_prefix) and flat_tokens[:3] != expected_prefix:
+        add("stream_internal_prefix_invalid", "pending prefix must match the selected thinking mode",
+            expected=expected_prefix, actual=flat_tokens[:3], path=["response", "internal_content", "token_ids"])
+    if prefix_aligned and _thinking_enabled(request) and saw_tool_delta:
+        close_at, open_at = _find_sequence(flat_tokens, THINK_CLOSE), _find_sequence(flat_tokens, TOOL_OPEN)
+        if open_at >= 0 and (close_at < 0 or close_at > open_at):
+            add("stream_internal_think_close_missing", "a tool call after thinking must close the think channel first",
+                expected=THINK_CLOSE, actual=flat_tokens[max(open_at - 3, 0):open_at + 3],
+                path=["response", "internal_content", "token_ids"])
     if complete:
         if missing := set(channels) - observed:
             add("stream_scenario_unobserved", "requested delta channels did not occur", actual=sorted(missing))
@@ -299,7 +340,78 @@ def _usage(chunks, choices, request, checks, done, add):
         if choice.get("finish_reason") is not None and usage is None:
             add("stream_finish_usage_missing", "finish frame needs choice-level usage", path=[*path, "usage"])
         elif usage is not None:
+            if choice.get("finish_reason") is None:
+                add("stream_usage_position", "intermediate choices must omit usage or set it to null",
+                    path=[*path, "usage"])
             _usage_details(usage, [*path, "usage"], add)
+
+
+def _thinking_frames(choices, checks, complete, add):
+    """P0.12 permits an empty string. P1.7 also checks boundary position."""
+    boundary = checks.get("thinking_boundary")
+    saw_string = saw_text = closed = early_output = False
+    for choice, path in choices:
+        if choice.get("finish_reason") is not None:
+            continue
+        delta = choice["delta"]
+        reasoning = delta.get("reasoning_content")
+        if "reasoning_content" in delta and ("content" in delta or "tool_calls" in delta):
+            add("stream_channel_keys_overlap", "reasoning must have its own frame", path=[*path, "delta"])
+        if isinstance(reasoning, str):
+            saw_string = True
+        if not boundary:
+            continue
+        if closed and "reasoning_content" in delta:
+            add("stream_reasoning_after_boundary", "reasoning key after the boundary frame",
+                path=[*path, "delta", "reasoning_content"])
+        elif reasoning == "":
+            if not saw_text:
+                add("stream_thinking_boundary_missing", "boundary arrived before any nonempty reasoning",
+                    path=[*path, "delta"])
+            closed = True
+        elif isinstance(reasoning, str):
+            saw_text = True
+        if not closed and not early_output and (delta.get("content") or delta.get("tool_calls")):
+            add("stream_thinking_boundary_missing", "content or tool calls started before the empty reasoning_content boundary frame",
+                path=[*path, "delta"])
+            early_output = True
+    if complete and checks.get("reasoning_delta") and not saw_string:
+        add("reasoning_presence_mismatch", "expected at least one string reasoning_content delta")
+    if complete and boundary and not closed and not early_output:
+        add("stream_thinking_boundary_missing", "thinking output ended without an empty reasoning_content boundary frame")
+
+
+def _envelope_checks(chunks, checks, add):
+    if checks.get("no_error_frame"):
+        for index, chunk in enumerate(chunks):
+            if "error" in chunk:
+                add("stream_error_frame", "streaming errors must use finish_reason, not an error frame",
+                    path=["response", "chunks", index, "error"])
+    if checks.get("id_format"):
+        for index, chunk in enumerate(chunks):
+            value = chunk.get("id")
+            if not isinstance(value, str) or not OBJECT_ID_RE.fullmatch(value):
+                add("stream_id_format_invalid", "id should be chatcmpl- plus a 24-character lowercase hex ObjectId",
+                    expected="chatcmpl-<24 hex>", actual=value, path=["response", "chunks", index, "id"])
+
+
+def _stop_sequence(choices, request, add):
+    stop = request.get("stop")
+    stops = [stop] if isinstance(stop, str) else list(stop or [])
+    stops = [value for value in stops if isinstance(value, str) and value]
+    if not stops:
+        add("stream_scenario_unobserved", "no stop sequence was requested")
+        return
+    for choice, path in choices:
+        if choice.get("finish_reason") is not None:
+            continue
+        content = choice["delta"].get("content")
+        if not isinstance(content, str):
+            continue
+        for value in stops:
+            if value in content:
+                add("stream_stop_leaked", "a stop sequence must not appear in the delivered content",
+                    expected=None, actual=value, path=[*path, "delta", "content"])
 
 
 def check_stream(chunks, calls, request, checks, *, complete, done, tool_choice_finished):
@@ -325,7 +437,13 @@ def check_stream(chunks, calls, request, checks, *, complete, done, tool_choice_
                 add("stream_channel_keys_overlap", "non-terminal delta has multiple channel keys",
                     actual=present, path=[*path, "delta"])
     if channels := checks.get("internal_content"):
-        _internal_content(choices, channels, complete and done, add)
+        _internal_content(choices, request, channels, complete and done, add)
+    if checks.get("reasoning_delta") or checks.get("thinking_boundary"):
+        _thinking_frames(choices, checks, complete and done, add)
+    if checks.get("stop_sequence"):
+        _stop_sequence(choices, request, add)
+    if checks.get("no_error_frame") or checks.get("id_format"):
+        _envelope_checks(chunks, checks, add)
     if checks.get("logprobs"):
         _logprobs(chunks, choices, request, complete, add)
     if any(key in checks for key in ("no_content_after_tools", "tool_argument_streaming", "tool_history")):

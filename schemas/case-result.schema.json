@@ -70,6 +70,7 @@
     "evidence": {
       "type": "string"
     },
+    "evidence_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "locator": {
       "type": "object", "additionalProperties": false, "required": ["file", "line"],
       "properties": {"file": {"type": "string"}, "line": {"type": "integer", "minimum": 1}}
@@ -84,11 +85,16 @@
     },
     "stage": {
       "enum": [
-        "protocol",
-        "tooling",
-        "conversation",
-        "robustness",
-        "regression"
+        "validate",
+        "normalize",
+        "render",
+        "constrain",
+        "sample",
+        "tool",
+        "structured",
+        "assemble",
+        "usage",
+        "component"
       ]
     },
     "obligation": {

@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "item-entry.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "kind", "status", "endpoint_requests", "executed", "scored", "model", "items", "problems", "env", "warning"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "kind": {"const": "item_entry"},
+    "status": {"enum": ["ready", "blocked"]},
+    "endpoint_requests": {"const": 0},
+    "executed": {"const": false},
+    "scored": {"const": false},
+    "model": {"type": "string"},
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "requirement", "official_result", "method", "revision", "command"],
+        "properties": {
+          "id": {"type": "string"},
+          "requirement": {"type": "string"},
+          "official_result": {"type": ["string", "null"]},
+          "method": {"type": ["string", "null"]},
+          "revision": {"type": "string"},
+          "baseline": {"enum": ["regression", "certification"]},
+          "baseline_state": {"enum": ["regression", "candidate", "confirmed"]},
+          "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+          "benchmark": {
+            "type": "object", "additionalProperties": false,
+            "required": ["task", "effort", "sheet_max_tokens", "kvv_max_tokens", "parameter_source", "dataset", "scorer", "conflicts"],
+            "properties": {
+              "task": {"enum": ["ocrbench", "mmmu", "kimi_toolcall", "beam"]},
+              "effort": {"enum": ["high", "max"]},
+              "parameter_source": {"enum": ["kvv", "sheet"]},
+              "sheet_max_tokens": {"type": ["integer", "null"]},
+              "kvv_max_tokens": {"type": "integer"},
+              "dataset": {"type": "string"}, "scorer": {"type": "string"},
+              "conflicts": {"type": "array", "items": {"type": "string"}}
+            }
+          },
+          "command": {"type": ["string", "null"]}
+        }
+      }
+    },
+    "problems": {"type": "array", "items": {"$ref": "problem.schema.json"}},
+    "env": {"type": "object", "additionalProperties": {"type": "string"}},
+    "warning": {"type": "string"}
+  }
+}

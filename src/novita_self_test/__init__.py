@@ -1,3 +1,3 @@
-"""Kimi agentic capability and regression harness."""
+"""Contract-driven acceptance and regression testing for model serving."""
 
-__version__ = "0.7.0"
+__version__ = "1.0.0"

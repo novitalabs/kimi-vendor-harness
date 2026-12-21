@@ -4,6 +4,8 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
+from .item_rollup import scoped_unit
+
 
 def claim(profile: dict, group: str, name: str) -> str:
     return profile[group].get(name, {"expectation": "unknown"})["expectation"]
@@ -26,11 +28,21 @@ def applicability(profile: dict, required: set[str], efforts: set[str]) -> tuple
     return missing, obligation
 
 
-def gate_summary(cases: list[dict], results: list[dict], repeat: int) -> dict[str, Any]:
+def gate_summary(cases: list[dict], results: list[dict], repeat: int,
+                 items: list[dict] | None = None) -> dict[str, Any]:
     mandatory = [case for case in cases if case.get("role", "gate") == "gate" and case.get("obligation", "required") in {"required", "unknown"}]
+    # Only isolate an assertion if every applicable required item assigns it elsewhere.
+    exclusions: dict[str, set[str]] = {}
+    for item in items or []:
+        if item["mandatory"]:
+            for witness in item["witnesses"]:
+                key = witness["case"]
+                other = set(item.get("other_assertions", {}).get(key, []))
+                exclusions.setdefault(key, other).intersection_update(other)
     by_id = {}
     for row in results:
-        by_id.setdefault(row["id"], []).append(row)
+        scoped = scoped_unit({"other_assertions": exclusions}, row)
+        by_id.setdefault(row["id"], []).append(scoped)
     failures, gaps = [], []
     for case in mandatory:
         rows = by_id.get(case["id"], [])

@@ -1,32 +1,330 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "type": "object", "additionalProperties": false,
-  "required": ["schema_version", "kind", "status", "endpoint_requests", "baseline_run", "candidate_run", "changes", "scope", "not_retested", "retest_case_ids", "warning"],
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "kind",
+    "status",
+    "endpoint_requests",
+    "baseline_run",
+    "candidate_run",
+    "changes",
+    "scope",
+    "not_retested",
+    "retest_case_ids",
+    "warning",
+    "target_delta",
+    "item_delta"
+  ],
   "properties": {
-    "schema_version": {"const": 2}, "kind": {"const": "report_comparison"},
-    "status": {"enum": ["passed", "failed", "incomplete"]}, "endpoint_requests": {"const": 0},
-    "baseline_run": {"type": "string"}, "candidate_run": {"type": "string"},
-    "scope": {"enum": ["all", "candidate"]}, "not_retested": {"type": "array", "items": {"type": "string"}},
-    "changes": {"type": "array", "items": {
+    "schema_version": {
+      "const": 1
+    },
+    "kind": {
+      "const": "report_comparison"
+    },
+    "status": {
+      "enum": [
+        "passed",
+        "failed",
+        "incomplete"
+      ]
+    },
+    "endpoint_requests": {
+      "const": 0
+    },
+    "baseline_producer": {"anyOf":[{"$ref":"plan.schema.json#/properties/producer"},{"type":"null"}]},
+    "candidate_producer": {"anyOf":[{"$ref":"plan.schema.json#/properties/producer"},{"type":"null"}]},
+    "baseline_status": {"type": ["string", "null"]},
+    "candidate_status": {"type": ["string", "null"]},
+    "summary": {
       "type": "object", "additionalProperties": false,
-      "required": ["id", "before", "after", "transition", "candidate_evidence", "units"],
+      "required": ["cases", "items", "unchanged_failed", "not_retested"],
       "properties": {
-        "id": {"type": "string"}, "before": {"type": ["string", "null"]}, "after": {"type": ["string", "null"]},
-        "transition": {"$ref": "#/$defs/transition"}, "candidate_evidence": {"type": "array", "items": {"type": "string"}},
-        "units": {"type": "array", "items": {
-          "type": "object", "additionalProperties": false,
-          "required": ["repeat", "group", "step", "mode", "before", "after", "transition", "before_codes", "after_codes"],
-          "properties": {
-            "repeat": {"type": "integer", "minimum": -1}, "group": {"type": "integer", "minimum": -1},
-            "step": {"type": "integer", "minimum": -1}, "mode": {"enum": ["stream", "nonstream", ""]},
-            "before": {"type": "string"}, "after": {"type": "string"}, "transition": {"$ref": "#/$defs/transition"},
-            "before_codes": {"type": "array", "items": {"type": "string"}},
-            "after_codes": {"type": "array", "items": {"type": "string"}}
-          }
-        }}
+        "cases": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+        "items": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+        "unchanged_failed": {"type": "integer", "minimum": 0},
+        "not_retested": {"type": "integer", "minimum": 0}
       }
-    }},
-    "retest_case_ids": {"type": "array", "items": {"type": "string"}}, "warning": {"type": "string"}
+    },
+    "baseline_run": {
+      "type": "string"
+    },
+    "candidate_run": {
+      "type": "string"
+    },
+    "scope": {
+      "enum": [
+        "all",
+        "candidate"
+      ]
+    },
+    "not_retested": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "before",
+          "after",
+          "transition",
+          "candidate_evidence",
+          "units"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transition": {
+            "$ref": "#/$defs/transition"
+          },
+          "reason": {"type": ["string", "null"]},
+          "candidate_evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "units": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "repeat",
+                "group",
+                "step",
+                "mode",
+                "before",
+                "after",
+                "transition",
+                "before_codes",
+                "after_codes"
+              ],
+              "properties": {
+                "repeat": {
+                  "type": "integer",
+                  "minimum": -1
+                },
+                "group": {
+                  "type": "integer",
+                  "minimum": -1
+                },
+                "step": {
+                  "type": "integer",
+                  "minimum": -1
+                },
+                "mode": {
+                  "enum": [
+                    "stream",
+                    "nonstream",
+                    ""
+                  ]
+                },
+                "before": {
+                  "type": "string"
+                },
+                "after": {
+                  "type": "string"
+                },
+                "transition": {
+                  "$ref": "#/$defs/transition"
+                },
+                "before_codes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "after_codes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "retest_case_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "warning": {
+      "type": "string"
+    },
+    "target_delta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "comparable",
+        "engine",
+        "changed",
+        "unpinned",
+        "engine_unknown",
+        "warning"
+      ],
+      "properties": {
+        "comparable": {
+          "type": "boolean"
+        },
+        "baseline_target": {"type": "object", "additionalProperties": {"type": "string"}},
+        "candidate_target": {"type": "object", "additionalProperties": {"type": "string"}},
+        "engine": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "repo": {
+                "type": "string"
+              },
+              "branch": {
+                "type": "string"
+              },
+              "commit": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "repo",
+              "field",
+              "baseline",
+              "candidate"
+            ],
+            "properties": {
+              "repo": {
+                "type": "string"
+              },
+              "field": {
+                "enum": [
+                  "branch",
+                  "commit"
+                ]
+              },
+              "baseline": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "candidate": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        },
+        "unpinned": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "repo",
+              "side"
+            ],
+            "properties": {
+              "repo": {
+                "type": "string"
+              },
+              "side": {
+                "enum": [
+                  "baseline",
+                  "candidate"
+                ]
+              }
+            }
+          }
+        },
+        "engine_unknown": {
+          "type": "boolean"
+        },
+        "warning": {
+          "type": "string"
+        }
+      }
+    },
+    "item_delta": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "before",
+          "after",
+          "transition"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transition": {
+            "enum": [
+              "fixed",
+              "regressed",
+              "changed_evidence"
+            ]
+          }
+        }
+      }
+    }
   },
-  "$defs": {"transition": {"enum": ["fixed", "regressed", "unchanged", "changed_evidence", "not_comparable"]}}
+  "$defs": {
+    "transition": {
+      "enum": [
+        "fixed",
+        "regressed",
+        "unchanged",
+        "changed_evidence",
+        "not_comparable"
+      ]
+    }
+  }
 }

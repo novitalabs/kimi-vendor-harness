@@ -13,6 +13,13 @@ from .config import ConfigError, redact, workspace_root
 
 SCHEMA_VERSION = 1
 
+# Read-only input formats from before the v1 baseline. The Boolean records
+# whether that format required a model contract. Never rewrite stored data.
+_ARCHIVE_FORMATS = {
+    "plan.schema.json": {5: False, 6: True},
+    "report.schema.json": {4: False, 5: True},
+}
+
 
 def issue(code: str, message: str, *, expected: Any = None, actual: Any = None,
           path: list[str | int] | None = None) -> dict[str, Any]:
@@ -38,10 +45,31 @@ def oracle_validator(schema: dict) -> Draft202012Validator:
     return Draft202012Validator(schema, registry=Registry(retrieve=deny_retrieval))
 
 
-def validate_contract(value: Any, name: str, root: Path | None = None) -> None:
+def _archive_schema(schema: dict, version: int, bound: bool) -> dict:
+    """Retain the original version and binding rules while checking all shared fields."""
+    archived = {k: v for k, v in schema.items() if k not in {"if", "then", "else"}}
+    properties = {**schema["properties"], "schema_version": {"const": version}}
+    required = set(schema["required"])
+    if bound:
+        required.add("contract")
+    else:
+        # additionalProperties: false rejects a contract added to an unbound file.
+        required.discard("contract")
+        del properties["contract"]
+    return {**archived, "properties": properties, "required": sorted(required)}
+
+
+def validate_contract(value: Any, name: str, root: Path | None = None, *, read_archive: bool = False) -> None:
     directory = (root or workspace_root()) / "schemas"
     registry = Registry(retrieve=deny_retrieval)
     schemas = {path.name: json.loads(path.read_text(encoding="utf-8")) for path in directory.glob("*.schema.json")}
+    if isinstance(value, dict) and "schema_version" in value:
+        version = value["schema_version"]
+        if type(version) is not int:
+            raise ConfigError("output_contract_invalid", f"{name}: schema_version must be an integer")
+        formats = _ARCHIVE_FORMATS.get(name, {})
+        if read_archive and version in formats:
+            schemas[name] = _archive_schema(schemas[name], version, formats[version])
     for filename, schema in schemas.items():
         registry = registry.with_resource(filename, Resource.from_contents(schema))
     error = next(Draft202012Validator(schemas[name], registry=registry).iter_errors(value), None)

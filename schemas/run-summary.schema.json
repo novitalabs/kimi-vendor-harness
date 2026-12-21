@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "run-summary.schema.json",
+  "type": "object", "additionalProperties": false,
+  "required": ["requested", "touched", "registry", "uncovered", "problems", "retest"],
+  "properties": {
+    "requested": {"$ref":"#/$defs/scope"},
+    "touched": {"$ref":"#/$defs/scope"},
+    "registry": {"$ref":"#/$defs/scope"},
+    "uncovered": {"$ref":"#/$defs/ids"},
+    "source_conflicts": {"type": "array", "items": {
+      "type": "object", "additionalProperties": false, "required": ["item", "rule", "ordinals"],
+      "properties": {"item": {"type": "string"},
+                     "rule": {"$ref": "requirement-items.schema.json#/$defs/item/properties/conflicts/items"},
+                     "ordinals": {"type": "array", "items": {"type": "integer", "minimum": 1}}}
+    }},
+    "problems": {"type":"array","items":{
+      "type":"object", "additionalProperties":false,"required":["code","units"],
+      "properties":{
+        "code":{"type":"string"},
+        "units":{"type":"array","items":{
+          "type":"object","additionalProperties":false,"required":["ordinal","case","items","evidence"],
+          "properties":{
+            "ordinal":{"type":"integer","minimum":1},
+            "case":{"type":"string"},"items":{"$ref":"#/$defs/ids"},"evidence":{"type":["string","null"]}
+          }
+        }}
+      }
+    }},
+    "retest":{
+      "type":"object","additionalProperties":false,"required":["stop_reason","failed","inconclusive","not_run"],
+      "properties":{
+        "stop_reason":{"type":["string","null"]},"failed":{"$ref":"#/$defs/ids"},
+        "inconclusive":{"$ref":"#/$defs/ids"},"not_run":{"$ref":"#/$defs/ids"}
+      }
+    }
+  },
+  "$defs":{
+    "ids":{"type":"array","uniqueItems":true,"items":{"type":"string"}},
+    "scope":{
+      "type":"object","additionalProperties":false,"required":["ids","mandatory","verdicts"],
+      "properties":{"ids":{"$ref":"#/$defs/ids"},"mandatory":{"$ref":"#/$defs/ids"},
+                    "verdicts":{"type":"object","additionalProperties":{"type":"integer","minimum":0}}}
+    }
+  }
+}

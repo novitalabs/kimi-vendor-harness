@@ -29,10 +29,70 @@ sources:
       historical KVV provenance. Correspondence does not establish Git ancestry.
       See knowledge/tool_call/schema.md and knowledge/reasoning/README.md for
       pinned citations and adaptation boundaries.
+  kimi_vendor_verifier_checkout:
+    kind: official_suite_checkout
+    repository: MoonshotAI/Kimi-Vendor-Verifier
+    commit: 28399351e21dfb5ed94d509c7fb1874b1fea7d20
+    # Each digest covers sorted pytest IDs, including skipped and local checks.
+    lock_sha256: 8864bbab551225a2e9ab23a5b9d0a466f587ee1c7444f7968b80a65a6055e4ff
+    baselines:
+      regression:
+        state: regression
+        commit: 28399351e21dfb5ed94d509c7fb1874b1fea7d20
+        dataset_sha256: 09b2b3bc5947bb04522f757df4b4ed9aa3e2b20c9392e48ddfcef408c92f8635
+        collections:
+          k3-features: {nodes: 122, skipped: 8, offline: 0, sha256: d3885f8e786135bcc5291fc3b3582a81168710bce665d0a9a9a892b4c060035a}
+          prompt-tokens: {nodes: 220, skipped: 0, offline: 148, sha256: 4f4044a7744c6ae731bd7749e2adbb9bfbac81029864e2ca606b739989842f1a}
+          params: {nodes: 19, skipped: 0, offline: 0, sha256: 306954cbd2ae73f804d9d5472c59596228e9d13eb808d812879515741d15abef}
+          tool-call-json-schema: {nodes: 548, skipped: 0, offline: 0, sha256: a652b29919038b25df77877ebe3ef06fe34ca1554fcd3501cf0564eff77924a4}
+          toolcall-reject-cases: {nodes: 3, skipped: 0, offline: 0, sha256: 110e269855ff1830310f15b3d8f7cb3d6b382119ca2b98900f54a717ec7c6963}
+          thinking: {nodes: 16, skipped: 4, offline: 0, sha256: 18dd0f2157ffdfd559350cfe28c8e56afc8303d9021bb8f005fbdffe8ee797e4}
+      certification:
+        state: candidate
+        commit: cbea4c25fcaab42dc7acec65a54e89f831be481d
+        dataset_sha256: 4ac99a7e61e59f9f5a314d0f8d891a6db4253c8e9bc3a43640ca4a5c98688a38
+        collections:
+          k3-features: {nodes: 120, skipped: 8, offline: 0, sha256: d54ea314498b00f6e7fdf81ba27790bee63f614bd61283b1830af673a28d8a6e}
+          prompt-tokens: {nodes: 75, skipped: 0, offline: 4, sha256: 20526d44858b01715117fbeff808c74f086fb3536c9e07ef9cf1497a9c96d118}
+          params: {nodes: 19, skipped: 0, offline: 0, sha256: 306954cbd2ae73f804d9d5472c59596228e9d13eb808d812879515741d15abef}
+          tool-call-json-schema: {nodes: 490, skipped: 0, offline: 0, sha256: d53d0441aa0a78e455d0aa9908ef159a395c1c741aba53fd55e773efb9ee9c12}
+          toolcall-reject-cases: {nodes: 3, skipped: 0, offline: 0, sha256: 110e269855ff1830310f15b3d8f7cb3d6b382119ca2b98900f54a717ec7c6963}
+          thinking: {nodes: 16, skipped: 4, offline: 0, sha256: 18dd0f2157ffdfd559350cfe28c8e56afc8303d9021bb8f005fbdffe8ee797e4}
+    previous_commit: 3dad65a760a8867cda72f6dd8848d876a4e851b4
+    path: /ppio1/gailun/vendor-workspaces/novita-kimi-vendor/Kimi-Vendor-Verifier
+    host: build-server
+    license: MIT
+    note: >-
+      The certification candidate reproduces the four sheet counts. It has
+      no vendor confirmation. Regression tracks the reviewed public revision.
+      The additional rejection suite has no sheet tally. The thinking slice
+      runs upstream pytest directly and cannot stand in for the full suite.
+      The official verifier as installed on the build server. This is the tree
+      `suite run` invokes; it is never vendored, reimplemented or scored here.
+      The four suites carry the sheet's own counts (112/8, 75, 19, 490). The
+      citation commit 27b62bb3 in kimi_vendor_verifier_public is the revision
+      the knowledge pages quote from; this entry records where the executable
+      copy actually lives. They may differ: a checkout update is a provenance
+      change, not a test change.
+
+      Case data is stored in Git LFS. A checkout without `git lfs pull` keeps
+      every test file but collects fewer cases, so `suite run` refuses a tree
+      that still holds pointer files (official_suite_lfs_unfetched) rather than
+      report a count that measures the checkout instead of the deployment.
+      Upgraded to 2839935 on 2026-12-11 (was 3dad65a7, a strict ancestor —
+      the checkout was behind, never forked) with `git lfs pull`. At 3dad65a7
+      prompt-tokens collected 59 of the sheet's 75 because cases.jsonl held 44
+      rows and vision_cases.jsonl 11; at 2839935 it holds 59 + 13.
+
+      Collection counts at 2839935 are NOT comparable to the sheet: k3_features
+      collects 122, prompt_tokens 220, tool_call_json_schema 548, params 19.
+      prompt_tokens includes 148 offline tests (144 mock-client assertions
+      and four tolerance checks). `suite run` records `revision` so a count is
+      always read next to the tree that produced it.
   k3_parser_vectors:
     kind: extracted_parser_contract
     source: novitalabs/vllm-int:k3-flash-kvv@c94c52e24e40
-    path: capabilities/prompt_rendering/k3-parser-conformance.jsonl
+    path: eval/parser/k3-conformance.jsonl
     note: >-
       Framework-neutral XTML parser vectors. They test an adapter, not an
       endpoint or model quality.
@@ -58,3 +118,66 @@ sources:
       Engineering guidance is decomposed into capability knowledge pages;
       claims remain labelled as contract, format, framework choice, or
       unverified until a source is attached.
+  k31_serving_requirements:
+    kind: official_vendor_contract
+    title: K3.1 流量外采要求 / K3.1 Serving Requirements
+    source: ppio-cloud.feishu.cn/wiki/YalRw7NyRimCaVkALT0cYCc7nHe
+    revision: "2026-12-10"
+    note: >-
+      Thinking controls, the preserve-thinking payload and the Chinese temperature
+      rule rechecked 2026-12-14 (document revision 1, sheet 7ZVUi3 revision 4).
+      Contract, pre-launch and stress-test terms for K3.1 vendors. Sets the
+      thinking defaults, sampling defaults, max_tokens default, the mandatory
+      image and OpenClaw payload sets, and the accuracy/stress obligations.
+      This repository implements only the engineering acceptance surface; the
+      accuracy and stress layers are handed to their own environments.
+  k31_stream_spec:
+    kind: official_vendor_contract
+    title: Streaming Output Spec List for Vendor
+    source: ppio-cloud.feishu.cn/wiki/NqUOwRNZeidUKrkCT7McCYnWnPg
+    revision: "2026-12-08"
+    note: >-
+      The original link was unavailable on 2026-12-14. Usage checks P0.1,
+      P0.2 and P0.4 and thinking checks P0.12 and P1.7 were cross-checked
+      against revision 3 of the vendor copy of Streaming Output Spec List for Vendor.
+      P0/P1/P2 SSE wire contract with a single-file pytest verifier. The
+      harness reimplements a selected subset as capability cases; it does not
+      import the vendor verifier as a runtime dependency.
+  k31_new_model_features:
+    kind: official_vendor_contract
+    title: New Model Feature Spec List for Vendor
+    source: ppio-cloud.feishu.cn/wiki/JLfFw11xLiHsMHkDooTcovJ8nNZ
+    revision: "2026-12-10"
+    note: >-
+      Section 4, test_thinking_effort.py and the prompt token self-test
+      (k3_basic_chat, k3_effort_low/high/max, expected through expected + 3)
+      rechecked 2026-12-14 (document revision 1). The four prompt baselines
+      and request bodies match testdata/prompt_token_cases/cases.jsonl in
+      MoonshotAI/Kimi-Vendor-Verifier at 28399351e21dfb5ed94d509c7fb1874b1fea7d20
+      (LFS sha256 16476e10cdb6d9a0526028558e36876f32a031624edc96185282c8e193511cc3).
+      The request table, three-tier test matrix and
+      serving contract agree. An example of model-facing text still mentions
+      medium. It does not define an additional client input tier.
+      K3.1 feature contract: system-message dynamic tools, tool choice,
+      response format, thinking effort/keep normalization and RGBA alpha
+      compositing, with single-file self-test programs.
+  k31_image_payloads:
+    kind: official_vendor_payload
+    title: vendor-img-testcases-inhouse-3.jsonl
+    original_sha256: dc08701884e33cfed6cfd35ac0174ab847c3dd35958279272858964aadcdbf82
+    redacted_records: [4]
+    source: ppio-cloud.feishu.cn/wiki/YalRw7NyRimCaVkALT0cYCc7nHe (attachment)
+    note: >-
+      Twenty-five multimodal requests covering both image_url schemas,
+      stop/tool_calls finishes and user/tool message positions. Image URLs are
+      mutable remote blobs whose hosting is stated to expire, so adapted cases
+      are opt-in and never a silent network dependency of smoke.
+  k31_openclaw_payloads:
+    kind: official_vendor_payload
+    title: 9.openclaw_cases12.jsonl
+    original_sha256: 8898035a1322d013fdaa0c8daf19f48cc58cec5ca6b02ddc80fa15b0a460fe26
+    redacted_lines: [20, 24, 29, 101]
+    source: ppio-cloud.feishu.cn/wiki/YalRw7NyRimCaVkALT0cYCc7nHe (attachment)
+    note: >-
+      Twelve OpenClaw tool-call requests expected to finish with tool_calls.
+      System prompts and tool schemas are retained as untrusted payload data.

@@ -1,0 +1,21 @@
+{
+  "messages": [
+    {
+      "role": "user",
+      "content": "随机告诉我三个数"
+    },
+    {
+      "role": "assistant",
+      "reasoning_content": "我先列5个数: 473, 921, 235, 215, 222，告诉用户前三个",
+      "content": "473, 921, 235"
+    },
+    {
+      "role": "user",
+      "content": "告诉我你上一轮的思考过程"
+    }
+  ],
+  "thinking": {
+    "type": "enabled",
+    "keep": "all"
+  }
+}

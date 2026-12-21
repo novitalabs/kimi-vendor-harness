@@ -14,8 +14,10 @@ from novita_self_test.config import ServiceAccess
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def reply(*, content="", name=None, arguments="{}"):
+def reply(*, content="", name=None, arguments="{}", reasoning=None):
     message = {"role": "assistant", "content": content}
+    if reasoning is not None:
+        message["reasoning_content"] = reasoning
     if name is not None:
         message["tool_calls"] = [{"id": "call_0", "type": "function", "function": {"name": name, "arguments": arguments}}]
     return parse_reply(200, json.dumps({"id": "chatcmpl-test", "model": "fake", "created": 0, "object": "chat.completion",
@@ -25,7 +27,7 @@ def reply(*, content="", name=None, arguments="{}"):
 
 
 def test_all_schema_requests_have_exact_local_oracles_and_negative_controls():
-    cases = [case for case in load_cases(ROOT) if case["id"].startswith("tool_call.schema.")]
+    cases = [case for case in load_cases(ROOT) if case["capability"].startswith("tool_call/schema")]
     assert len(cases) >= 4
     for case in cases:
         step = case["steps"][0]
@@ -40,7 +42,7 @@ def test_all_schema_requests_have_exact_local_oracles_and_negative_controls():
 
 @pytest.mark.parametrize("content", ["[]", "null", "{}", '{"other":"x"}', '{"city":"x","temperature":true,"summary":"x"}'])
 def test_tools_plus_response_format_rejects_unrelated_or_wrong_typed_json(content):
-    case = next(case for case in load_cases(ROOT) if case["id"] == "structured_output.tools_combined")
+    case = next(case for case in load_cases(ROOT) if case["id"] == "工程验收57-06")
     assert assert_reply(reply(content=content), case["steps"][0]["expect"], [])
 
 
@@ -59,7 +61,7 @@ def test_first_call_only_never_exempts_later_non_object_arguments():
 
 
 def test_history_required_case_rejects_unrelated_text():
-    case = next(case for case in load_cases(ROOT) if case["id"] == "conversation_state.tool_result_history")
+    case = next(case for case in load_cases(ROOT) if case["id"] == "工程验收27-04")
     problems = assert_reply(reply(content="unrelated"), case["steps"][0]["expect"], [])
     assert "tool_call_missing" in {p["code"] for p in problems}
 
@@ -67,20 +69,20 @@ def test_history_required_case_rejects_unrelated_text():
 def test_marker_and_conflict_probes_are_observations_not_engine_passes(tmp_path, monkeypatch):
     monkeypatch.setenv("ORACLE_KEY", "synthetic-key")
     monkeypatch.setenv("NVST_RESULTS_ROOT", str(tmp_path))
-    access = ServiceAccess.from_dict({"model_family": "kimi-k3", "base_url": "http://127.0.0.1:1/v1",
+    access = ServiceAccess.from_dict({"model_family": "kimi-k31-pro", "base_url": "http://127.0.0.1:1/v1",
         "served_model": "fake", "api_key_env": "ORACLE_KEY", "headers": {}, "think_mode": "opensource"})
-    case = copy.deepcopy(next(case for case in load_cases(ROOT) if case["id"] == "prompt_rendering.literal_markers"))
+    case = copy.deepcopy(next(case for case in load_cases(ROOT) if case["id"] == "工程验收58-01"))
     assert case["determinism"] == "observation"
-    assert "minimum_prompt_delta" not in case["steps"][1]["expect"]
-    # Even a fake that tokenizes all markers as special ids cannot be a parser pass.
-    monkeypatch.setattr(CapabilityClient, "call", lambda *args: reply(content="OK"))
-    result = run_plan(build_plan([case], model="kimi-k3", root=ROOT), access, max_requests=2)
+    # An observation records what the deployment did; it never asserts a
+    # contract, so a perfect-looking reply still cannot become an engine pass.
+    monkeypatch.setattr(CapabilityClient, "call", lambda *args, **kwargs: reply(content="OK", reasoning="considered"))
+    result = run_plan(build_plan([case], model="kimi-k31-pro", root=ROOT), access, max_requests=2)
     assert result["status"] == "observed"
     assert {row["status"] for row in result["results"]} == {"observed"}
 
 
 def test_global_and_dynamic_case_checks_both_declaration_sets():
-    case = next(case for case in load_cases(ROOT) if case["id"] == "tool_call.declaration.global_and_dynamic")
+    case = next(case for case in load_cases(ROOT) if case["id"] == "工程验收55-01")
     assert len(case["steps"]) == 2
     assert [step["expect"]["tool_names"] for step in case["steps"]] == [["get_weather"], ["get_stock_price"]]
     for step in case["steps"]:

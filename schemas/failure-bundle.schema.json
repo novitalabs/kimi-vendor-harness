@@ -1,0 +1,19 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "$id":"failure-bundle.schema.json",
+  "type":"object","additionalProperties":false,
+  "required":["kind","schema_version","endpoint_requests","gate","diagnostic","model","contract",
+              "report_sha256","plan_sha256","review_sha256","ordinals","files"],
+  "properties":{
+    "kind":{"const":"failure_bundle"},"schema_version":{"const":1},"endpoint_requests":{"const":0},
+    "model":{"type":"string"},"contract":{"$ref":"contract.schema.json"},
+    "gate":{"$ref":"run-review.schema.json#/properties/gate"},"diagnostic":{"type":"boolean"},
+    "report_sha256":{"$ref":"#/$defs/hash"},"plan_sha256":{"$ref":"#/$defs/hash"},
+    "review_sha256":{"$ref":"#/$defs/hash"},
+    "ordinals":{"$ref":"run-review.schema.json#/$defs/ordinals"},
+    "files":{"type":"object","required":["summary.md"],"propertyNames":{
+        "pattern":"^(summary\\.md|[0-9]{6,}/(reproduction\\.md|(request-identity|request\\.redacted|response\\.redacted|expected|actual|gateway-evidence|deployment-identity)\\.json))$"
+      },"additionalProperties":{"$ref":"#/$defs/hash"}}
+  },
+  "$defs":{"hash":{"$ref":"gateway-evidence.schema.json#/$defs/hash"}}
+}

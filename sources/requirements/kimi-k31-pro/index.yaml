@@ -1,0 +1,11 @@
+# Official acceptance item registries for this model.
+#
+# Each entry names one document revision under sources/requirements/<model>/<revision>/.
+# `documents` lists every registry that must validate together for a complete
+# acceptance picture; `primary` is the one a bare `items validate` uses.
+model: kimi-k31-pro
+primary: serving-2026-12-10
+documents:
+  - serving-2026-12-10
+  - stream-2026-12-08
+  - features-2026-12-10

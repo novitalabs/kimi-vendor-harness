@@ -3,14 +3,17 @@
   "$id": "service-access.schema.json",
   "type": "object",
   "additionalProperties": false,
-  "required": ["model_family", "base_url", "served_model", "api_key_env", "headers", "think_mode"],
+  "required": ["model_family", "base_url", "served_model", "api_key_env", "headers"],
   "properties": {
     "model_family": {"type": "string", "minLength": 1},
     "base_url": {"type": "string", "pattern": "^https?://"},
     "served_model": {"type": "string", "minLength": 1},
     "api_key_env": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"},
     "headers": {"type": "object", "additionalProperties": {"type": "string"}},
-    "think_mode": {"enum": ["kimi", "opensource"]},
+    "think_mode": {"enum": ["kimi", "opensource", "none"]},
+    "engine": {"type": "string", "minLength": 1},
+    "engine_version": {"type": "string", "minLength": 1},
+    "gateway": {"type": "string", "minLength": 1},
     "deployment_id": {"type": "string"},
     "runtime_id": {"type": "string"},
     "source_targets": {
@@ -28,5 +31,6 @@
         }
       }
     }
-  }
+  },
+  "dependentRequired": {"engine_version": ["engine"]}
 }

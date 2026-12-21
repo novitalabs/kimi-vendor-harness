@@ -6,11 +6,9 @@ import copy
 import difflib
 import fnmatch
 import json
-import re
 from pathlib import Path
 from typing import Any
 
-import yaml
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
@@ -23,18 +21,10 @@ from .config import (
     strict_json,
     workspace_root,
 )
-from .contracts import issue
+from .contracts import SCHEMA_VERSION, issue
+from .model_contract import DEFAULT_MODEL, load_profile, read_yaml
+from .protocols import KIMI, resolve_protocol
 from .target_contract import applicability
-
-
-def read_yaml(path: Path) -> dict[str, Any]:
-    try:
-        value = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
-        raise ConfigError("configuration_invalid", f"cannot read {path}") from exc
-    if not isinstance(value, dict):
-        raise ConfigError("configuration_invalid", f"expected a mapping: {path}")
-    return value
 
 
 # Reviewed literals inside the imported Case A history, not credential values.
@@ -56,7 +46,7 @@ def read_request(step: dict[str, Any], root: Path) -> dict[str, Any]:
         raise ConfigError("case_invalid", f"cannot read request fixture: {path}") from exc
     if not isinstance(request, dict):
         raise ConfigError("case_invalid", f"request fixture must contain an object: {path}")
-    allowed = FIXTURE_PUBLIC_TEXT if step["request_fixture"] == "capabilities/conversation_state/fixtures/case-a-invalid-arguments.jsonl" else frozenset()
+    allowed = FIXTURE_PUBLIC_TEXT if step["request_fixture"] == "eval/fixtures/conversation_state/case-a-invalid-arguments.jsonl" else frozenset()
     if secret := find_secret(request, allowed_text=allowed):
         raise ConfigError("credential_material_forbidden", f"{path}: {secret}")
     if "request" in request:
@@ -88,11 +78,30 @@ def _validate_expectation(schema: Any, path: list[str | int] | None = None) -> N
             _validate_expectation(value, [*path, key, index])
 
 
-def _validate_case(case: dict, path: Path, root: Path, sources: dict) -> None:
+def success_branch(expect: dict) -> dict | None:
+    """The expectation branch that describes a successful reply, if any.
+
+    An `any_of` step may accept a rejection as one legal outcome, so callers
+    that ask "did this step expect success?" must look at every branch instead
+    of reading a single status field.
+    """
+    for branch in expect.get("any_of") or [expect]:
+        if branch.get("status") == 200:
+            return branch
+    return None
+
+
+def _validate_case(case: dict, path: Path, root: Path, sources: dict, protocol) -> None:
+    if protocol is KIMI and not case["id"].startswith(("工程验收", "共享-")):
+        raise ConfigError("case_invalid", "Kimi cases use the engineering or shared family", path=["id"])
     if case["source"]["id"] not in sources:
         raise ConfigError("case_invalid", f"unknown source for {case['id']}", path=["source", "id"])
-    if case["capability"] != path.parent.relative_to(root / "capabilities").as_posix():
-        raise ConfigError("case_invalid", "capability must match directory", path=["capability"])
+    # The directory is the pipeline stage, and the case's own `stage` must agree
+    # with it: that is what makes eval/render/ answer "what runs at rendering"
+    # without trusting a field a reader cannot see. `capability` stays a
+    # descriptive taxonomy and is no longer tied to a location.
+    if case["stage"] != path.parent.name:
+        raise ConfigError("case_invalid", "stage must match directory", path=["stage"])
     for index, link in enumerate(case["knowledge"]):
         if not safe_path(root, link).is_file():
             raise ConfigError("case_invalid", f"missing knowledge {link}", path=["knowledge", index])
@@ -100,6 +109,8 @@ def _validate_case(case: dict, path: Path, root: Path, sources: dict) -> None:
     for index, step in enumerate(case["steps"]):
         try:
             request = read_request(step, root)
+            if protocol:
+                protocol.validate_step(step, request)
             if not isinstance(request.get("messages"), list) or not request["messages"]:
                 raise ConfigError("case_invalid", "messages must be nonempty", path=["request", "messages"])
             if any(key in request for key in ("model", "stream", "max_tokens", "max_completion_tokens")):
@@ -109,7 +120,7 @@ def _validate_case(case: dict, path: Path, root: Path, sources: dict) -> None:
             expect = step["expect"]
             if "continue_from" in step:
                 binding = step["continue_from"]
-                if binding["step"] >= index or case["steps"][binding["step"]]["expect"]["status"] != 200:
+                if binding["step"] >= index or success_branch(case["steps"][binding["step"]]["expect"]) is None:
                     raise ConfigError("case_invalid", "continuation must reference a previous successful step", path=["continue_from", "step"])
                 if len({row["name"] for row in binding["tool_results"]}) != len(binding["tool_results"]):
                     raise ConfigError("case_invalid", "canned tool result names must be unique", path=["continue_from", "tool_results"])
@@ -130,19 +141,25 @@ def _validate_case(case: dict, path: Path, root: Path, sources: dict) -> None:
         raise ConfigError("credential_material_forbidden", secret)
 
 
-def _scan_cases(root: Path, files: list[str] | None = None, ids: list[str] | None = None) -> tuple[list[dict], list[dict]]:
+def _scan_cases(root: Path, model: str, files: list[str] | None = None, ids: list[str] | None = None) -> tuple[list[dict], list[dict]]:
     try:
         schema = strict_json((root / "schemas/capability-case.schema.json").read_text())
         Draft202012Validator.check_schema(schema)
     except (OSError, ValueError, SchemaError) as exc:
         raise ConfigError("case_invalid", "invalid capability case schema") from exc
     validator = Draft202012Validator(schema)
-    sources = read_yaml(root / "sources/provenance.yaml").get("sources", {})
-    paths = sorted({safe_path(root, file) for file in files}) if files else sorted((root / "capabilities").rglob("cases.jsonl"))
+    profile = load_profile(model, root)
+    binding = profile["contract"]
+    wire = profile["authority"]["stream_protocol"]
+    protocol = resolve_protocol(wire) if wire is not None else None
+    sources = read_yaml(safe_path(root, binding["provenance"])).get("sources", {})
+    registered = {safe_path(root, f) for f in binding["case_files"]}
+    paths = sorted({safe_path(root, f) for f in files} if files else registered)
     cases, diagnostics, seen, found = [], [], set(), set()
     for path in paths:
-        if not path.is_relative_to(root / "capabilities") or path.name != "cases.jsonl":
-            raise ConfigError("path_invalid", "lint files must be capability-owned cases.jsonl")
+        if (not path.is_relative_to(root / "eval") or path.name != "cases.jsonl"
+                or path.exists() and path not in registered):
+            raise ConfigError("path_invalid", "lint files must be registered stage files of this model")
         relative = path.relative_to(root).as_posix()
         try:
             lines = path.read_text(encoding="utf-8").split("\n")
@@ -166,7 +183,7 @@ def _scan_cases(root: Path, files: list[str] | None = None, ids: list[str] | Non
                 if case_id in seen:
                     raise ConfigError("case_invalid", f"duplicate case id: {case_id}", path=["id"])
                 seen.add(case_id)
-                _validate_case(case, path, root, sources)
+                _validate_case(case, path, root, sources, protocol)
                 case.update(file=relative, line=line_number)
                 case.setdefault("scope", "endpoint")
                 case["request_budget"] = sum(1 for _ in iter_case_steps(case, 1))
@@ -182,36 +199,20 @@ def _scan_cases(root: Path, files: list[str] | None = None, ids: list[str] | Non
     return cases, diagnostics
 
 
-def load_cases(root: Path | None = None) -> list[dict[str, Any]]:
-    cases, diagnostics = _scan_cases((root or workspace_root()).resolve())
+def load_cases(root: Path | None = None, *, model: str = DEFAULT_MODEL) -> list[dict[str, Any]]:
+    cases, diagnostics = _scan_cases((root or workspace_root()).resolve(), model)
     if diagnostics:
         problem = diagnostics[0]
         raise ConfigError(problem["code"], problem["message"], path=problem["path"])
     return cases
 
 
-def lint_cases(*, files: list[str] | None = None, ids: list[str] | None = None, root: Path | None = None) -> dict:
-    cases, diagnostics = _scan_cases((root or workspace_root()).resolve(), files, ids)
-    return {"schema_version": 1, "kind": "case_lint", "status": "failed" if diagnostics else "passed",
+def lint_cases(*, model: str = DEFAULT_MODEL, files: list[str] | None = None, ids: list[str] | None = None, root: Path | None = None) -> dict:
+    cases, diagnostics = _scan_cases((root or workspace_root()).resolve(), model, files, ids)
+    return {"schema_version": SCHEMA_VERSION, "kind": "case_lint", "model": model, "status": "failed" if diagnostics else "passed",
             "endpoint_requests": 0, "scope": {"files": files or [], "ids": ids or [], "full_catalog": not files and not ids},
             "cases": [{"id": case["id"], "file": case["file"], "line": case["line"]} for case in cases],
             "problems": diagnostics, "warning": "Lint validates only its declared scope, not endpoint behavior or execution permission. Full plans still validate the catalog."}
-
-
-def load_profile(model: str, root: Path | None = None) -> dict[str, Any]:
-    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", model):
-        raise ConfigError("profile_invalid", "invalid model profile name")
-    root = root or workspace_root()
-    profile = read_yaml(root / "profiles" / f"{model}.yaml")
-    try:
-        schema = json.loads((root / "schemas/capability-profile.schema.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise ConfigError("profile_invalid", "cannot read capability profile schema") from exc
-    errors = list(Draft202012Validator(schema).iter_errors(profile))
-    if errors or profile.get("model_id") != model:
-        detail = errors[0].message if errors else "model_id mismatch"
-        raise ConfigError("profile_invalid", f"{model}: {detail}")
-    return profile
 
 
 def matches(case: dict[str, Any], selector: str) -> bool:
@@ -240,7 +241,8 @@ def selector_values(cases: list[dict]) -> list[str]:
 
 
 def select_cases(cases: list[dict[str, Any]], selectors: list[str] | None, *,
-                 filters: list[str] | None = None, excludes: list[str] | None = None) -> list[dict[str, Any]]:
+                 filters: list[str] | None = None, excludes: list[str] | None = None,
+                 witness_filters: list[set[str]] | None = None) -> list[dict[str, Any]]:
     values = selector_values(cases)
     for selector in [*(selectors or ["smoke"]), *(filters or []), *(excludes or [])]:
         if not any(matches(case, selector) for case in cases):
@@ -251,6 +253,7 @@ def select_cases(cases: list[dict[str, Any]], selectors: list[str] | None, *,
     # Preserve user-selected order while refinements only narrow the union.
     selected.sort(key=lambda case: next(i for i, selector in enumerate(selectors or ["smoke"]) if matches(case, selector)))
     selected = [case for case in selected if all(matches(case, selector) for selector in filters or [])
+                and all(case["id"] in group for group in witness_filters or [])
                 and not any(matches(case, selector) for selector in excludes or [])]
     if not selected:
         raise ConfigError("selection_empty", "selection/refinement matched no cases; no plan generated")
@@ -260,7 +263,7 @@ def select_cases(cases: list[dict[str, Any]], selectors: list[str] | None, *,
 def catalog_view(plan: dict) -> dict:
     keys = ("id", "title", "capability", "file", "line", "role", "stage", "determinism", "obligation", "tags", "modes",
             "planned_requests", "max_output_tokens", "required_features", "missing_requirements", "source", "knowledge", "likely_components")
-    return {"schema_version": 1, "kind": "case_catalog", "status": "ready", "endpoint_requests": 0,
+    return {"schema_version": SCHEMA_VERSION, "kind": "case_catalog", "status": "ready", "endpoint_requests": 0,
             "model": plan["model"], "request_budget": plan["request_budget"], "max_output_tokens_budget": plan["max_output_tokens_budget"],
             "cases": [{key: case[key] for key in keys} for case in plan["cases"]],
             "selectors": selector_values(plan["cases"]), "warning": "Discovery view, not an executable frozen plan or authorization."}
@@ -314,18 +317,38 @@ def build_plan(cases: list[dict[str, Any]], *, model: str, repeat: int = 1,
     root = root or workspace_root()
     profile = load_profile(model, root)
     supported = {name for name, rule in profile["features"].items() if rule["expectation"] in {"required", "optional"}}
+    wire = profile["authority"]["stream_protocol"]
+    protocol = resolve_protocol(wire) if wire else None
     entries = []
+    output_budget = default_tokens = 0
+    default_cases = []
     for original in cases:
         case = copy.deepcopy(original)
+        if "file" in case and case["file"] not in profile["contract"]["case_files"]:
+            raise ConfigError("case_invalid", f"{case['id']} does not belong to {model}", path=["file"])
         required = set(case.get("requires", [])) | {case["capability"].split("/", 1)[0]}
         efforts: set[str] = set()
+        candidates_per_round = default_candidates = 0
         for _, _, _, mode, step in iter_case_steps(case, 1):
             request = read_request(step, root)
             validate_step(step, request, mode=mode)
+            if protocol:
+                protocol.validate_step(step, request)
+            if (step.get("omit_token_parameter")
+                    and case["max_output_tokens"] != profile["contract"].get("usage_policy", {}).get("default_output_tokens")):
+                raise ConfigError("case_invalid", "an omitted output limit requires the declared model default",
+                                  path=[case["id"], "max_output_tokens"])
+            # n candidates share one HTTP call but can each consume the full
+            # cap. Budget the success branch even if a 400 is also legal.
+            n = request.get("n", 1)
+            count = n if type(n) is int and n > 0 else 1
+            candidates_per_round += count
+            if step.get("omit_token_parameter"):
+                default_candidates += count
             if mode == "stream":
                 required.add("streaming")
             # A rejection probe must still run when the malformed feature is not supported.
-            if step["expect"]["status"] != 200:
+            if success_branch(step["expect"]) is None:
                 continue
             required.update(request_features(request))
             thinking = request.get("thinking")
@@ -339,16 +362,25 @@ def build_plan(cases: list[dict[str, Any]], *, model: str, repeat: int = 1,
                 if value and value != "none":
                     efforts.add(value)
         missing, obligation = applicability(profile, required, efforts)
+        if not missing:
+            output_budget += candidates_per_round * repeat * case["max_output_tokens"]
+            if default_candidates:
+                default_cases.append(case["id"])
+                default_tokens += default_candidates * repeat * case["max_output_tokens"]
         case["required_features"] = sorted(required)
         case["obligation"] = obligation
         case.update(missing_requirements=sorted(set(missing)),
                     planned_requests=0 if missing else repeat * sum(1 for _ in iter_case_steps(case, 1)))
         entries.append(case)
-    plan = {"schema_version": 1, "model": model, "profile_status": profile["status"],
+    plan = {"schema_version": SCHEMA_VERSION, "model": model, "profile_status": profile["status"],
             "profile_notes": profile.get("notes", []), "contract_authority": profile["authority"], "repeat": repeat,
             "enabled_features": sorted(supported), "concurrency": 1, "retries": 0,
             "request_budget": sum(case["planned_requests"] for case in entries),
-            "max_output_tokens_budget": sum(case["planned_requests"] * case["max_output_tokens"] for case in entries),
+            "max_output_tokens_budget": output_budget,
+            "output_budget": {"explicit_tokens": output_budget - default_tokens, "default_tokens": default_tokens,
+                              "default_cases": default_cases},
             "profile_sha256": canonical_hash(profile), "cases": entries}
+    if policy := profile["contract"].get("usage_policy"):
+        plan["usage_policy"] = policy
     plan["plan_sha256"] = canonical_hash(plan)
     return plan

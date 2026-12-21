@@ -278,24 +278,44 @@ def test_service_failure_classes_do_not_scan_model_text(status, raw, errors, exp
 def service(monkeypatch, tmp_path):
     monkeypatch.setenv("TEST_ONLY_KEY", "synthetic-review-secret")
     monkeypatch.setenv("NVST_RESULTS_ROOT", str(tmp_path / "results"))
-    return ServiceAccess.from_dict({"model_family": "kimi-k3", "base_url": "http://127.0.0.1:1/v1", "served_model": "kimi-k3", "api_key_env": "TEST_ONLY_KEY", "headers": {}, "think_mode": "opensource"})
+    return ServiceAccess.from_dict({"model_family": "kimi-k31-pro", "base_url": "http://127.0.0.1:1/v1", "served_model": "kimi-k31-pro", "api_key_env": "TEST_ONLY_KEY", "headers": {}, "think_mode": "opensource"})
 
 
 def make_case(id="case.one", expect=None):
-    return {"id": id, "capability": "protocol", "scope": "endpoint", "modes": ["nonstream"],
+    return {"id": id, "capability": "protocol", "stage": "validate", "scope": "endpoint", "modes": ["nonstream"],
             "steps": [{"request": {"messages": [{"role": "user", "content": "Hi"}]}, "expect": expect or {"status": 200, "public_turn": True}}],
             "max_output_tokens": 16, "missing_requirements": [], "likely_components": ["api"], "knowledge": [], "source": {}}
 
 
 def plan(*cases, repeat=1):
     count = sum(len(case["steps"]) * len(case["modes"]) for case in cases) * repeat
-    return {"model": "kimi-k3", "repeat": repeat, "request_budget": count, "cases": [{**case, "missing_requirements": []} for case in cases]}
+    return {"model": "kimi-k31-pro", "contract_authority": {"stream_protocol": "kimi-stream-k31"},
+            "repeat": repeat, "request_budget": count, "cases": [{**case, "missing_requirements": []} for case in cases]}
+
+
+def test_no_implicit_kimi_codec_for_a_plan_missing_its_protocol(service, monkeypatch, tmp_path):
+    spec = plan(make_case())
+    del spec["contract_authority"]
+    monkeypatch.setattr(CapabilityClient, "call", lambda *a, **k: pytest.fail("unexpected HTTP"))
+    with pytest.raises(ConfigError) as err:
+        run_plan(spec, service, max_requests=1, root=tmp_path)
+    assert err.value.code == "contract_unknown"
+
+
+def test_internal_run_keeps_its_plan_hash_without_claiming_contract_evidence(service, monkeypatch, tmp_path):
+    spec = plan(make_case())
+    spec["plan_sha256"] = "a" * 64
+    monkeypatch.setattr(CapabilityClient, "call", lambda *a, **kw: Reply(200, content="OK", finish_reason="stop"))
+    report = run_plan(spec, service, max_requests=1, root=tmp_path)
+    assert report["schema_version"] == 1 and report["plan_sha256"] == spec["plan_sha256"]
+    assert "contract" not in report and report["items"] == report["official_suites"] == []
+    assert json.loads((Path(report["run_dir"]) / report["results"][0]["evidence"]).read_text())["schema_version"] == 1
 
 
 @pytest.mark.parametrize("reply,status", [(Reply(401, '{"error":{"message":"invalid api key"}}'), "service_invalid"), (Reply(429), "execution_invalid"), (Reply(503), "execution_invalid"), (Reply(None, errors=[WireIssue("transport_failed", "ConnectError", "transport")]), "execution_invalid")])
 def test_service_failure_stops_before_later_cases(service, monkeypatch, tmp_path, reply, status):
     calls = []
-    def fake_call(self, request):
+    def fake_call(self, request, **kwargs):
         calls.append(request)
         return reply
     monkeypatch.setattr(CapabilityClient, "call", fake_call)
@@ -307,7 +327,7 @@ def test_service_failure_stops_before_later_cases(service, monkeypatch, tmp_path
 
 
 def test_invalid_schema_server_crash_is_contract_failure_and_stops(service, monkeypatch, tmp_path):
-    monkeypatch.setattr(CapabilityClient, "call", lambda self, request: Reply(500, "crashed"))
+    monkeypatch.setattr(CapabilityClient, "call", lambda self, request, **kwargs: Reply(500, "crashed"))
     report = run_plan(plan(make_case(expect={"status": 400, "error_object": True}), make_case("later")), service, max_requests=2, root=tmp_path)
     assert report["status"] == "failed"
     assert report["actual_requests"] == 1
@@ -316,7 +336,7 @@ def test_invalid_schema_server_crash_is_contract_failure_and_stops(service, monk
 
 def test_malformed_response_and_oracle_exception_keep_evidence(service, monkeypatch, tmp_path):
     reply = parse_reply(200, json.dumps(completion([])), stream=False)
-    monkeypatch.setattr(CapabilityClient, "call", lambda self, request: reply)
+    monkeypatch.setattr(CapabilityClient, "call", lambda self, request, **kwargs: reply)
     report = run_plan(plan(make_case()), service, max_requests=1, root=tmp_path)
     evidence = json.loads(Path(report["run_dir"], report["results"][0]["evidence"]).read_text())
     assert evidence["response"]["raw"] == reply.raw
@@ -334,7 +354,7 @@ def test_malformed_response_and_oracle_exception_keep_evidence(service, monkeypa
 def test_all_report_representations_redact_echoed_secret(service, monkeypatch, tmp_path):
     key = service.credential()
     reply = parse_reply(200, json.dumps(completion("", calls=[tool_call(name=key)], finish="tool_calls")), stream=False)
-    monkeypatch.setattr(CapabilityClient, "call", lambda self, request: reply)
+    monkeypatch.setattr(CapabilityClient, "call", lambda self, request, **kwargs: reply)
     case = make_case(expect={"status": 200})
     report = run_plan(plan(case), service, max_requests=1, root=tmp_path)
     assert key not in json.dumps(report)
@@ -351,7 +371,7 @@ def test_repeat_usage_comparison_is_local_to_each_repeat(service, monkeypatch, t
         {"request": case["steps"][0]["request"], "expect": {"status": 200, "usage": True, "same_prompt_as": 0}},
     ]
     counts = iter([100, 100, 200, 200])
-    def fake_call(self, request):
+    def fake_call(self, request, **kwargs):
         n = next(counts)
         return parse_reply(200, json.dumps(completion(usage={"prompt_tokens": n, "completion_tokens": 3, "total_tokens": n+3})), stream=False)
     monkeypatch.setattr(CapabilityClient, "call", fake_call)
@@ -361,19 +381,19 @@ def test_repeat_usage_comparison_is_local_to_each_repeat(service, monkeypatch, t
 
 
 def test_truncated_output_is_inconclusive_not_model_failure(service, monkeypatch, tmp_path):
-    monkeypatch.setattr(CapabilityClient, "call", lambda self, request: parse_reply(200, json.dumps(completion("partial", finish="length")), stream=False))
+    monkeypatch.setattr(CapabilityClient, "call", lambda self, request, **kwargs: parse_reply(200, json.dumps(completion("partial", finish="length")), stream=False))
     report = run_plan(plan(make_case()), service, max_requests=1, root=tmp_path)
     assert report["status"] == "incomplete"
     assert report["results"][0]["status"] == "inconclusive"
 
 
 def test_output_cap_allows_intentional_truncation_but_checks_usage(service, monkeypatch, tmp_path):
-    case = next(item for item in load_cases() if item["id"] == "protocol.token_limits")
+    case = next(item for item in load_cases() if item["id"] == "工程验收2-02")
     replies = iter([
         parse_reply(200, json.dumps(completion("", finish="length", usage={"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3})), stream=False),
         parse_reply(200, json.dumps(completion("", finish="length", usage={"prompt_tokens": 2, "completion_tokens": 2, "total_tokens": 4})), stream=False),
     ])
-    monkeypatch.setattr(CapabilityClient, "call", lambda self, request: next(replies))
+    monkeypatch.setattr(CapabilityClient, "call", lambda self, request, **kwargs: next(replies))
     first = run_plan(plan(case), service, max_requests=1, root=tmp_path)
     second = run_plan(plan(case), service, max_requests=1, root=tmp_path)
     assert first["status"] == "passed"
@@ -393,7 +413,7 @@ def test_token_wire_parameter_is_exclusive_and_invalid_value_is_local(tmp_path, 
 
 
 def test_budget_mismatch_and_invalid_timeout_send_nothing(service, monkeypatch, tmp_path):
-    def must_not_call(*args):
+    def must_not_call(*args, **kwargs):
         pytest.fail("traffic before preflight")
     monkeypatch.setattr(CapabilityClient, "call", must_not_call)
     bad_plan = plan(make_case(), repeat=2)
@@ -486,3 +506,113 @@ def test_canonical_thinking_materializes_dialect_but_raw_conflicts_are_preserved
     assert materialize_step(raw, {"max_output_tokens": 64}, service, "nonstream", tmp_path)["reasoning_effort"] == "max"
     with pytest.raises(ConfigError):
         materialize_step({**raw, "thinking": False}, {"max_output_tokens": 64}, service, "nonstream", tmp_path)
+
+
+def test_any_of_accepts_either_official_outcome_for_n_greater_than_one():
+    """P0.16 lets a vendor reject n>1 or serve every candidate; both must pass."""
+    expect = {"any_of": [{"status": 400, "error_object": True},
+                         {"status": 200, "multi_candidate": {"n": 2}}]}
+    rejected = parse_reply(400, json.dumps({"error": {"message": "n must be 1"}}), stream=False)
+    assert assert_reply(rejected, expect, [], request={"messages": [], "n": 2}) == []
+    assert rejected.matched_alternative == 0
+
+
+def test_any_of_accepts_a_conforming_multi_candidate_reply():
+    body = {"id": "chatcmpl-" + "a" * 24, "object": "chat.completion", "created": 0, "model": "m",
+            "choices": [{"index": index, "message": {"role": "assistant", "content": f"c{index}"},
+                         "finish_reason": "stop"} for index in range(2)], "usage": {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3}}
+    reply = parse_reply(200, json.dumps(body), stream=False, n=2)
+    expect = {"any_of": [{"status": 400, "error_object": True},
+                         {"status": 200, "multi_candidate": {"n": 2}}]}
+    assert assert_reply(reply, expect, [], request={"messages": [], "n": 2}) == []
+    assert reply.matched_alternative == 1
+
+
+def test_any_of_reports_the_closest_branch_instead_of_a_bare_mismatch():
+    """One candidate short is a real violation, and the report must say which."""
+    body = {"id": "chatcmpl-" + "a" * 24, "object": "chat.completion", "created": 0, "model": "m",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "only"},
+                         "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}
+    reply = parse_reply(200, json.dumps(body), stream=False, n=2)
+    expect = {"any_of": [{"status": 400, "error_object": True},
+                         {"status": 200, "multi_candidate": {"n": 2}}]}
+    codes = {problem["code"] for problem in assert_reply(reply, expect, [], request={"messages": [], "n": 2})}
+    assert "alternative_none_matched" in codes
+    assert "response_invalid" in codes
+    assert reply.matched_alternative is None
+
+
+def test_stream_multi_candidate_index_is_not_pinned_to_zero():
+    """A frame may carry candidate 1; only the requested range is legal."""
+    frames = [{"choices": [{"index": 0, "delta": {"role": "assistant", "content": "a"}, "finish_reason": None}]},
+              {"choices": [{"index": 1, "delta": {"role": "assistant", "content": "b"}, "finish_reason": None}]},
+              {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+              {"choices": [{"index": 1, "delta": {}, "finish_reason": "stop"}]}]
+    raw = "".join("data: " + json.dumps({"id": "x", "model": "m", "object": "chat.completion.chunk",
+                                          "created": 0, **frame}) + "\n\n" for frame in frames) + "data: [DONE]\n\n"
+    reply = parse_reply(200, raw, stream=True, n=2)
+    assert reply.errors == []
+    assert sorted(reply.alternatives) == [0, 1]
+    assert assert_reply(reply, {"status": 200, "multi_candidate": {"n": 2}}, [],
+                        request={"messages": [], "n": 2, "stream": True}) == []
+
+
+def test_stream_index_above_requested_n_is_still_invalid():
+    frames = [{"choices": [{"index": 2, "delta": {"role": "assistant", "content": "c"}, "finish_reason": "stop"}]}]
+    raw = "".join("data: " + json.dumps({"id": "x", "model": "m", "object": "chat.completion.chunk",
+                                          "created": 0, **frame}) + "\n\n" for frame in frames) + "data: [DONE]\n\n"
+    reply = parse_reply(200, raw, stream=True, n=2)
+    # An out-of-range index leaves no candidate to finish, so the empty-stream
+    # and missing-DONE diagnostics follow. The index error must still lead.
+    assert [error.code for error in reply.errors][0] == "choice_index_invalid"
+    assert "choice_index_invalid" in {error.code for error in reply.errors}
+
+
+@pytest.mark.parametrize("policy,reasoning,count,content,status,code", [
+    ("pending_channel_prefix", "r", 1, "", "inconclusive", "generation_cap_unconfirmed"),
+    ("generated", "r", 1, "", "failed", "completion_cap_exceeded"),
+    ("pending_channel_prefix", "r", 2, "", "failed", "completion_cap_exceeded"),
+    ("pending_channel_prefix", "r", 1, "public", "failed", "completion_cap_exceeded"),
+    ("pending_channel_prefix", "", 1, "", "failed", "completion_cap_exceeded"),
+])
+def test_usage_prefix_requires_positive_evidence(policy, reasoning, count, content, status, code):
+    response = completion(content, finish="length", usage={
+        "prompt_tokens": 91, "completion_tokens": 4, "total_tokens": 95,
+        "completion_tokens_details": {"reasoning_tokens": count}})
+    response["choices"][0]["message"]["reasoning_content"] = reasoning
+    reply = parse_reply(200, json.dumps(response), stream=False)
+    expect = {"status": 200, "usage": True, "max_completion_tokens": 1,
+              "allow_truncation": True, "completion_accounting": policy}
+    issues = assert_reply(reply, expect, [])
+    assert [p["code"] for p in issues] == [code]
+    assert runtime._outcome(reply, expect, issues) == (status, None)
+    assert reply.usage["completion_tokens"] == 4
+
+
+def test_default_limit_is_partial_even_when_both_probes_succeed():
+    from novita_self_test.item_rollup import item_verdict
+    from novita_self_test.requirements import load_documents
+    item = next(it for d in load_documents("kimi-k31-pro") for it in d["items"] if it["id"] == "工程验收2")
+    rows = {w: [{"status": "passed"}] for w in item["witnesses"]}
+    assert item["mandatory"]
+    assert item_verdict(item, rows, set(rows))["verdict"] == "partial"
+
+
+def test_stream_multi_candidate_summary_after_both_finishes():
+    def part(index, delta, finish=None):
+        return {"choices": [{"index": index, "delta": delta, "finish_reason": finish}]}
+
+    step = next(c for c in load_cases() if c["id"] == "工程验收29-01")["steps"][0]
+    request = {**step["request"], "stream": True}
+    frames = [part(i, {"role": "assistant", "content": "OK"}) for i in (0, 1)]
+    frames += [part(i, {}, "stop") for i in (0, 1)]
+    summary = {"choices": [], "usage": {"prompt_tokens": 2, "completion_tokens": 2, "total_tokens": 4}}
+
+    def issues(events):
+        r = parse_reply(200, sse(events), stream=True, headers={"content-type":"text/event-stream"}, n=2)
+        return assert_reply(r, step["expect"], [], request=request)
+
+    assert not issues([*frames, summary])
+    assert issues([*frames[:-1], summary, frames[-1]])
+    assert issues(frames)
+    assert issues([frames[0], frames[2], summary])
